@@ -142,6 +142,41 @@ def placeholder_layout():
     ]}
 
 
+def fold_layout():
+    nested = [
+        {"key": "nested-child", "name": "첫 답글", "body": "먼저 확인할게요.", "children": [
+            {"key": "nested-grandchild", "name": "접힌 손주 답글", "body": "네, 기다리겠습니다."},
+        ]},
+        {"key": "nested-child-2", "name": "둘째 답글", "body": "저도 살펴봤어요."},
+    ]
+    enabled = {"type": "feed", "collapsible": True, "format": "plain", "entries": [
+        {"key": "empty-fold", "name": "접을 내용이 없는 줄", "meta": "방금", "body": "", "collapsed": True},
+        {"key": "nested-fold", "name": "접힌 대화", "meta": "오전 10:12", "body": "일정을 확인해 주세요.", "collapsed": True, "children": nested},
+        {"key": "nested-open", "name": "펼친 대화", "body": "수정한 내용을 공유합니다.", "children": [
+            {"key": "open-child", "name": "답글", "body": "확인했습니다.", "children": [
+                {"key": "open-grandchild", "name": "이어 쓴 답글", "body": "고맙습니다."},
+            ]},
+        ]},
+        {"key": "flat-fold", "name": "접힌 평탄 답글", "body": "자료를 모았습니다.", "collapsed": True, "depth": 0},
+        {"key": "flat-child", "body": "평탄한 답글", "depth": 1},
+        {"key": "flat-grandchild", "body": "평탄한 손주", "depth": 2},
+        {"key": "body-fold", "name": "접힌 본문", "body": "접힌 본문 내용", "collapsed": True},
+        {"key": "table-fold", "name": "접힌 표 행", "body": "표의 본문", "table": True, "collapsed": True},
+        {"key": "check", "name": "확인할 일", "body": "자료를 보내기", "checked": False},
+        {"key": "image", "name": "참고 그림", "body": "첨부한 그림입니다.", "media": [{"image": PORTRAIT, "alt": "참고 그림 열기"}]},
+        {"key": "long", "name": "아주 긴 이름을 가진 프로젝트의 다음 작업을 살펴보는 사람", "meta": "오전 10시 45분에 남긴 아주 긴 상태와 상세 정보", "body": "긴 이름과 메타가 들어간 행입니다."},
+    ]}
+    disabled = {"type": "feed", "format": "plain", "entries": [
+        {"key": "off-body", "name": "접기 없는 본문", "meta": "오전 10:15", "body": "접기가 꺼져도 이 본문을 읽을 수 있습니다.", "collapsed": True},
+        {"key": "off-media", "name": "접기 없는 그림", "body": "", "collapsed": True, "media": [{"image": PORTRAIT, "alt": "숨지 않는 그림"}]},
+        {"key": "off-empty", "name": "내용 없는 메모", "body": "", "collapsed": True},
+    ]}
+    return {"type": "split", "direction": "row", "sizes": [50, 50], "children": [
+        {"type": "section", "title": "접기 켬", "child": enabled},
+        {"type": "section", "title": "접기 끔", "child": disabled},
+    ]}
+
+
 SCENES = {
     "A": detail_layout(True),
     "B": pane_layout(True),
@@ -149,6 +184,9 @@ SCENES = {
     "D": detail_layout(True, collapsible=True),
     "N": color_feed(),
     "P": placeholder_layout(),
+    "F": fold_layout(),
+    "E": {"type": "feed", "entries": []},
+    "S": {"type": "feed", "entries": {"expr": "$data.sample"}},
 }
 
 SECTION_GAP_JS = """(el) => {
@@ -506,6 +544,48 @@ def judge_contrast(theme, measurement, screenshot, viewport_width):
     return checks, details
 
 
+def row(app, name):
+    return app.get_by_text(name, exact=True).locator("xpath=ancestor::article[1]")
+
+
+def fold_checks(page, app):
+    empty = row(app, "접을 내용이 없는 줄")
+    off_body = row(app, "접기 없는 본문")
+    off_media = row(app, "접기 없는 그림")
+    nested = row(app, "접힌 대화")
+    hidden_names = ("첫 답글", "접힌 손주 답글", "둘째 답글")
+    before = sum(app.get_by_text(name, exact=True).count() for name in hidden_names)
+    badge = nested.get_by_text("답글 3개 접힘", exact=True).count()
+    toggle = nested.locator(".ks-feed-collapse-btn")
+    toggle.click()
+    page.wait_for_timeout(150)
+    expanded = sum(app.get_by_text(name, exact=True).count() for name in hidden_names)
+    focus_after_toggle = toggle.evaluate("el => document.activeElement === el")
+    toggle.press("Tab")
+    tab_focus = page.evaluate("""() => ({tag: document.activeElement.tagName,
+      label: document.activeElement.getAttribute('aria-label'),
+      visible: Boolean(document.activeElement.getClientRects().length)})""")
+    return {
+        "empty_badge": empty.get_by_text("접힘", exact=True).count(),
+        "empty_buttons": empty.locator(".ks-feed-collapse-btn").count(),
+        "off_body": off_body.get_by_text("접기가 꺼져도 이 본문을 읽을 수 있습니다.", exact=True).count(),
+        "off_badge": off_body.get_by_text("접힘", exact=True).count(),
+        "off_media": off_media.get_by_role("button", name="숨지 않는 그림").count(),
+        "badge": badge, "hidden_before": before, "visible_after": expanded,
+        "focus_after_toggle": focus_after_toggle, "tab_focus": tab_focus,
+    }
+
+
+def emit_feed_state(page, value):
+    page.evaluate("""async (value) => {
+      const harness = window.__ksHarness;
+      const { snapshot } = await harness.call({ op: 'state.get' });
+      const win = snapshot.shared.windows.find((w) => w.app_id === 'data-controls');
+      harness.emit({ event: 'data.update', window_id: win.id,
+        view: { sources: {}, values: { '/ui/entries': value } } });
+    }""", value)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", default="target/visual-check/feed-alignment")
@@ -628,6 +708,71 @@ def main():
             checks.update({f"wide.{name}": ok for name, ok in judge_metas(wide["metas"]).items()})
             checks.update({f"wide.{name}": ok for name, ok in judge_gaps({"sections": wide["sections"]}).items()})
             record("A-resize", {"narrow": narrow, "wide": wide}, checks)
+
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                for width, height in SIZES:
+                    app = open_scene(page, args.port, SCENES["F"], width, height)
+                    key = f"F-{width}x{height}-{theme}"
+                    page.screenshot(path=str(output / f"{key}.png"), animations="disabled")
+                    measurement = fold_checks(page, app)
+                    checks = {
+                        "empty_no_chip_or_button": measurement["empty_badge"] == 0 and measurement["empty_buttons"] == 0,
+                        "disabled_body_visible": measurement["off_body"] == 1 and measurement["off_badge"] == 0,
+                        "disabled_media_visible": measurement["off_media"] == 1,
+                        "hidden_descendant_count": measurement["badge"] == 1 and measurement["hidden_before"] == 0 and measurement["visible_after"] == 3,
+                        "toggle_focus": measurement["focus_after_toggle"],
+                        "tab_order": measurement["tab_focus"]["visible"] and measurement["tab_focus"]["label"] == "답글 1개 접기",
+                    }
+                    if width == 360:
+                        measurement["overflow"] = app.evaluate(OVERFLOW_JS)
+                        checks.update(judge_overflow(measurement["overflow"]))
+                    record(key, measurement, checks)
+
+                    if width == 1440 and theme == "light":
+                        media = app.get_by_role("button", name="참고 그림 열기")
+                        media.click()
+                        dialog = page.get_by_role("dialog", name="참고 그림 열기")
+                        dialog.wait_for(state="visible")
+                        page.screenshot(path=str(output / "F-dialog.png"), animations="disabled")
+                        first_focus = page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+                        page.keyboard.press("Enter")
+                        dialog.wait_for(state="hidden")
+                        enter_restored = media.evaluate("el => document.activeElement === el")
+                        media.click()
+                        dialog.wait_for(state="visible")
+                        page.keyboard.press("Escape")
+                        dialog.wait_for(state="hidden")
+                        restored = media.evaluate("el => document.activeElement === el")
+                        record("F-dialog", {"first_focus": first_focus, "enter_restored": enter_restored, "restored": restored}, {
+                            "enter_and_focus": first_focus == "닫기" and enter_restored,
+                            "escape_and_focus": restored,
+                        })
+
+                        page.set_viewport_size({"width": 360, "height": 700})
+                        page.wait_for_timeout(300)
+                        narrow = app.evaluate(OVERFLOW_JS)
+                        page.set_viewport_size({"width": 1440, "height": 880})
+                        page.wait_for_timeout(300)
+                        wide = app.evaluate(OVERFLOW_JS)
+                        record("F-resize", {"narrow": narrow, "wide": wide}, {
+                            **{f"narrow.{name}": ok for name, ok in judge_overflow(narrow).items()},
+                            **{f"wide.{name}": ok for name, ok in judge_overflow(wide).items()},
+                        })
+
+                    app = open_scene(page, args.port, SCENES["E"], width, height)
+                    page.screenshot(path=str(output / f"E-{width}x{height}-{theme}.png"), animations="disabled")
+                    record(f"E-{width}x{height}-{theme}", {"text": app.inner_text()}, {"empty": app.locator(".ks-feed-entry").count() == 0})
+
+            page.emulate_media(color_scheme="light")
+            app = open_scene(page, args.port, SCENES["S"], 1440, 880)
+            emit_feed_state(page, {"status": "loading"})
+            app.get_by_role("status", name="불러오는 중").wait_for()
+            page.screenshot(path=str(output / "S-loading.png"), animations="disabled")
+            emit_feed_state(page, {"status": "failed", "message": "피드 자료를 불러오지 못했습니다.", "retry": ["sample"]})
+            app.get_by_text("피드 자료를 불러오지 못했습니다.").wait_for()
+            page.screenshot(path=str(output / "S-failed.png"), animations="disabled")
+            record("S-failed", {"retry": app.get_by_role("button", name="다시 받기").count()}, {"retry": app.get_by_role("button", name="다시 받기").count() == 1})
             browser.close()
     finally:
         server.stdin.close()
