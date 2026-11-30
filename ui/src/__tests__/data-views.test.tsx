@@ -1014,6 +1014,32 @@ it("starts feed entries collapsed from data and applies changed data without und
   await waitFor(() => expect(article().classList.contains("is-collapsed")).toBe(true));
 });
 
+it("접을 내용이 없는 접힌 피드 행에는 접힘 표시와 단추가 없다", async () => {
+  setup({ type: "feed", collapsible: true, entries: [{ key: "empty", name: "빈 피드 행", body: "", collapsed: true }] } as unknown as Block);
+  const article = (await screen.findByText("빈 피드 행")).closest("article")!;
+  expect(within(article).queryByText("접힘")).toBeNull();
+  expect(article.querySelector(".ks-feed-collapse-btn")).toBeNull();
+});
+
+it("접기가 꺼진 피드에서 답글 없는 접힌 행의 본문을 보인다", async () => {
+  setup({ type: "feed", entries: [{ key: "body", name: "읽을 행", body: "읽을 수 있는 본문", collapsed: true }] } as unknown as Block);
+  const article = (await screen.findByText("읽을 행")).closest("article")!;
+  expect(within(article).queryByText("읽을 수 있는 본문")).not.toBeNull();
+  expect(within(article).queryByText("접힘")).toBeNull();
+});
+
+it("접힌 피드 행은 손주를 포함한 하위 행 수를 표시하고 숨긴다", async () => {
+  setup({ type: "feed", entries: [{ key: "root", name: "부모", body: "부모 본문", collapsed: true, children: [
+    { key: "child", body: "첫 답글", children: [{ key: "grandchild", body: "손주 답글" }] },
+    { key: "child2", body: "둘째 답글" },
+  ] }] } as unknown as Block);
+  const article = (await screen.findByText("부모")).closest("article")!;
+  expect(within(article).getByText("답글 3개 접힘")).toBeTruthy();
+  expect(screen.queryByText("첫 답글")).toBeNull();
+  expect(screen.queryByText("손주 답글")).toBeNull();
+  expect(screen.queryByText("둘째 답글")).toBeNull();
+});
+
 it("does not show the collapsed badge on collapsed table rows without replies", async () => {
   setup({ type: "feed", collapsible: true, entries: [{ key: "a", name: "이름", body: "표 본문", table: true, collapsed: true }] } as unknown as Block);
   const article = (await screen.findByText("이름")).closest("article")!;
