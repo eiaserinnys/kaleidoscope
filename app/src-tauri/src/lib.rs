@@ -438,6 +438,7 @@ fn mac_computer_name() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    kaleidoscope_core::tls::install_crypto_provider();
     // 런타임과 스레드가 뜨기 전에 PATH를 정해 두어야 모든 자식 프로세스가 같은 PATH를 받는다.
     #[cfg(target_os = "macos")]
     login_path::apply();
