@@ -268,6 +268,19 @@ function FeedReady({ block, context, pointer, value, more }: { block: Extract<Bl
       lastScrollTop.current = scroll.current.scrollTop;
     }
   }, [rows.length, totalSize, block.follow, scroll, virtual]);
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!block.follow || !element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (!atEnd.current || !rows.length) return;
+      virtual.scrollToIndex(rows.length - 1, { align: "end" });
+      element.scrollTop = element.scrollHeight;
+      virtual.scrollOffset = element.scrollTop;
+      lastScrollTop.current = element.scrollTop;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [block.follow, rows.length, scroll, virtual]);
   const vrows = virtual.getVirtualItems();
   const footer = useLoadMore(block.follow ? undefined : more, rows.length, vrows.at(-1)?.index ?? -1, data, useWindowVisible(context));
   if (!rows.length && (!more || block.follow)) return <NoItems rootProps={blockRoot} />;
