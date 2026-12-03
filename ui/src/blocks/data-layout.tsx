@@ -477,7 +477,7 @@ function TextValue({ block, pointer, text, data }: {
     if (!event.repeat) void data.act(keyboardPointer, null, undefined, eventModifiers(event));
   } : undefined;
   const content = block.format === "markdown" ? <MarkdownText>{text}</MarkdownText> : text;
-  return <div {...blockRoot} className={`ks-data-text is-${block.style ?? "body"}${interactive ? " is-interactive" : ""}`}
+  return <div {...blockRoot} className={`ks-data-text is-${block.style ?? "body"}${interactive ? " is-interactive" : ""}${block.icon ? " has-icon" : ""}`}
     role={interactive ? "button" : undefined} tabIndex={interactive ? 0 : undefined}
-    onClick={onClick} onDoubleClick={onDoubleClick} onKeyDown={onKeyDown}>{content}</div>;
+    onClick={onClick} onDoubleClick={onDoubleClick} onKeyDown={onKeyDown}>{block.icon && <DataIcon name={block.icon} size="inline" />}{content}</div>;
 }

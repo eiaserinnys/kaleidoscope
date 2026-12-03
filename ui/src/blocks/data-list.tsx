@@ -25,6 +25,8 @@ import { AttachmentPreview } from "./attachment-preview";
 import { selectionRange, toggleSelection } from "../components/collection-selection";
 import { useLocalDraft } from "../data/use-local-draft";
 import { isRecord } from "../core/value-guards";
+import { openExternalLink } from "../components/external-link";
+import { StripMedia } from "./list-strip-media";
 
 const DOT_TONES: readonly string[] = ["default", "muted", "positive", "negative", "warning", "error"] satisfies MetricTone[];
 function dotTone(dot: unknown): MetricTone | null {
@@ -35,6 +37,7 @@ function ListDotMark({ tone }: { tone: MetricTone }) {
   return <i className={`ks-list-dot tone-${tone}`} aria-hidden="true" />;
 }
 const validItem = (v: unknown): v is ListItem => isRecord(v) && typeof v.key === "string" && typeof v.title === "string";
+const isStripChip = (item: ListItem) => item.shape === "chip" || !isMedia(item.image);
 type Row = { kind: "heading"; title: string; meta?: string; groupKey: string; collapsible: boolean; collapsed: boolean } | { kind: "status"; group: ListGroup<ListItem> } | { kind: "items"; items: ListItem[]; start: number };
 type ListHandlers = {
   focus: (index: number) => void;
@@ -43,7 +46,7 @@ type ListHandlers = {
   remove: (item: ListItem) => void;
   menu: (event: React.MouseEvent<HTMLElement>, item: ListItem) => void;
 };
-const ListRow = memo(function ListRow({ item, index, length, active, current, focused, grid, icons, circle, handlers, readOnly, removable, disabled }: { item: ListItem; index: number; length: number; active: boolean; current: boolean; focused: boolean; grid: boolean; icons: boolean; circle: boolean; handlers: React.RefObject<ListHandlers>; readOnly: boolean; removable: boolean; disabled: boolean }) {
+const ListRow = memo(function ListRow({ item, index, length, active, current, focused, grid, icons, strip, small, circle, handlers, readOnly, removable, disabled }: { item: ListItem; index: number; length: number; active: boolean; current: boolean; focused: boolean; grid: boolean; icons: boolean; strip: boolean; small: boolean; circle: boolean; handlers: React.RefObject<ListHandlers>; readOnly: boolean; removable: boolean; disabled: boolean }) {
   const ref = useRef<HTMLButtonElement>(null);
   const rail = !grid && !icons && (item.lead_badges != null || item.chips != null);
   useLayoutEffect(() => {
@@ -83,11 +86,11 @@ const ListRow = memo(function ListRow({ item, index, length, active, current, fo
   const lead = grid || icons ? null : icon ? <DataIcon name={icon} size="inline" /> : isMedia(item.image) ? <MediaThumbnail media={item.image} className={circle ? "is-circle" : ""} /> : null;
   const title = <span className="ks-list-title">{item.title}</span>;
   const row = icons ? <IconTile name={item.title} dot={itemTone !== null} dotTone={itemTone ?? undefined} icon={isMedia(item.image) ? <MediaThumbnail media={item.image} icon fallback={icon ? <DataIcon name={icon} size="tile" /> : <LayoutGrid size="tile" />} /> : icon ? <DataIcon name={icon} size="tile" /> : <LayoutGrid size="tile" />} selected={active}
-    role={removable ? "button" : "option"} aria-disabled={disabled || undefined} aria-setsize={removable ? undefined : length} aria-posinset={removable ? undefined : index + 1} aria-selected={removable || item.selectable === false ? undefined : active} aria-pressed={removable ? active : undefined} aria-label={item.title} data-row-key={item.key} data-ks-comment-key={removable ? undefined : encodeCommentKey(item.key)} data-ks-share-readonly={readOnly || undefined} data-focus-index={index} tabIndex={focused ? 0 : -1}
-    onFocus={() => handlers.current.focus(index)} onKeyDown={(event) => handlers.current.keyDown(event, index, item)} onClick={(event) => handlers.current.choose(item, event)} onContextMenu={(event) => handlers.current.menu(event, item)} /> : <button ref={ref} type="button" role={removable ? "button" : "option"} aria-disabled={disabled || undefined} aria-setsize={removable ? undefined : length} aria-posinset={removable ? undefined : index + 1} aria-selected={removable || item.selectable === false ? undefined : active} aria-pressed={removable ? active : undefined} aria-label={item.title} data-row-key={item.key} data-ks-comment-key={removable ? undefined : encodeCommentKey(item.key)} data-ks-share-readonly={readOnly || undefined} data-focus-index={index} tabIndex={focused ? 0 : -1} className={`${grid ? "ks-list-card" : "ks-row ks-list-row"}${active ? " is-selected" : ""}${grid && current ? " is-current" : ""}`} onFocus={() => handlers.current.focus(index)} onKeyDown={(event) => handlers.current.keyDown(event, index, item)} onClick={(event) => handlers.current.choose(item, event)} onContextMenu={(event) => handlers.current.menu(event, item)}>
-    {grid ? isMedia(item.image) || !icon ? <MediaThumbnail media={isMedia(item.image) ? item.image : null} className={circle ? "is-circle" : ""} /> : <span className="ks-media-thumbnail ks-list-grid-icon"><DataIcon name={icon} size="empty" /></span> : lead ? rowTone ? <span className={`ks-list-lead${circle && !icon ? " is-circle" : ""}`}>{lead}<ListDotMark tone={rowTone} /></span> : lead : validColor(item.color) ? <span className="ks-list-color" style={{ background: item.color }} /> : null}
+    role={removable ? "button" : "option"} aria-disabled={disabled || undefined} aria-setsize={removable ? undefined : length} aria-posinset={removable ? undefined : index + 1} aria-selected={removable || item.selectable === false ? undefined : active} aria-pressed={removable ? active : undefined} aria-label={item.title} title={strip ? item.title : undefined} data-row-key={item.key} data-ks-comment-key={removable ? undefined : encodeCommentKey(item.key)} data-ks-share-readonly={readOnly || undefined} data-focus-index={index} tabIndex={focused ? 0 : -1}
+    onFocus={() => handlers.current.focus(index)} onKeyDown={(event) => handlers.current.keyDown(event, index, item)} onClick={(event) => handlers.current.choose(item, event)} onContextMenu={(event) => handlers.current.menu(event, item)} /> : <button ref={ref} type="button" role={removable ? "button" : "option"} aria-disabled={disabled || undefined} aria-setsize={removable ? undefined : length} aria-posinset={removable ? undefined : index + 1} aria-selected={removable || item.selectable === false ? undefined : active} aria-pressed={removable ? active : undefined} aria-label={item.title} title={strip ? item.title : undefined} data-row-key={item.key} data-ks-comment-key={removable ? undefined : encodeCommentKey(item.key)} data-ks-share-readonly={readOnly || undefined} data-focus-index={index} tabIndex={focused ? 0 : -1} className={`${grid ? "ks-list-card" : "ks-row ks-list-row"}${active ? " is-selected" : ""}${grid && current ? " is-current" : ""}`} onFocus={() => handlers.current.focus(index)} onKeyDown={(event) => handlers.current.keyDown(event, index, item)} onClick={(event) => handlers.current.choose(item, event)} onContextMenu={(event) => handlers.current.menu(event, item)}>
+    {strip ? <StripMedia item={item} small={small} circle={circle} /> : <>{grid ? isMedia(item.image) || !icon ? <MediaThumbnail media={isMedia(item.image) ? item.image : null} className={circle ? "is-circle" : ""} /> : <span className="ks-media-thumbnail ks-list-grid-icon"><DataIcon name={icon} size="empty" /></span> : lead ? rowTone ? <span className={`ks-list-lead${circle && !icon ? " is-circle" : ""}`}>{lead}<ListDotMark tone={rowTone} /></span> : lead : validColor(item.color) ? <span className="ks-list-color" style={{ background: item.color }} /> : null}
     <span className={`ks-list-content${rail ? " has-chips" : ""}`}>{rail || (rowTone && !lead) ? <span className="ks-list-title-line">{rail && <Badges values={item.lead_badges} />}{title}{rowTone && !lead && <ListDotMark tone={rowTone} />}</span> : title}{typeof item.subtitle === "string" && <span className="ks-view-meta">{item.subtitle}</span>}{rail && <Badges values={item.chips} />}</span>
-    {!grid && <Badges values={item.badges} />}{typeof item.meta === "string" && <span className="ks-view-meta">{item.meta}</span>}{grid && <Badges values={item.badges} />}
+    {!grid && <Badges values={item.badges} />}{typeof item.meta === "string" && <span className="ks-view-meta">{item.meta}</span>}{grid && <Badges values={item.badges} />}</>}
   </button>;
   return removable ? <div data-ks-comment-key={encodeCommentKey(item.key)} role="listitem" onFocus={() => handlers.current.focus(index)} data-list-index={index} className={`ks-list-item${grid || icons ? " is-grid" : ""}${active ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}>{row}<IconButton className="ks-list-remove" disabled={disabled} aria-label={`${item.title} 빼기`} onClick={() => handlers.current.remove(item)}><X /></IconButton></div> : row;
 });
@@ -95,6 +98,7 @@ export function ListBlock({ block, context, pointer }: { block: Extract<Block, {
   const blockRoot = useBlockRootProps();
   const value = useBinding(`${pointer}/items`, block.items);
   if (value.status !== "ready") return <DataState rootProps={blockRoot} value={value} loading={<ListLoading block={block} />} />;
+  if (block.layout === "pile") return <div {...blockRoot} className="ks-list-pile" role="img" aria-label="목록">{listGroups(value.value, block.grouped ?? false, validItem).flatMap(group => group.items).filter(item => isMedia(item.image)).slice(0, 3).map(item => <MediaThumbnail key={item.key} media={item.image!} />)}</div>;
   return <ListReady block={block} context={context} pointer={pointer} value={value.value} more={value.more} />;
 }
 function ListLoading({ block }: { block: Extract<Block, { type: "list" }> }) {
@@ -103,6 +107,8 @@ function ListLoading({ block }: { block: Extract<Block, { type: "list" }> }) {
   const icons = block.layout === "icons";
   const grid = block.layout === "grid";
   const columns = useIconGridColumns(scroll, icons);
+  if (block.layout === "pile") return <div {...blockRoot} className="ks-list-pile" role="status" aria-label="불러오는 중">{Array.from({ length: 3 }, (_, index) => <span className="ks-media-thumbnail is-loading" key={index} />)}</div>;
+  if (block.layout === "strip" && block.size === "small") return <div {...blockRoot} className="ks-list-strip-loading" role="status" aria-label="불러오는 중">{Array.from({ length: 4 }, (_, index) => <span className="ks-media-thumbnail is-loading" key={index} />)}</div>;
   return <div {...blockRoot} className={`ks-data-view ks-list is-loading${grid ? " is-grid" : icons ? " is-icons" : ""}`} style={block.item_width ? { "--ks-list-grid-width": `var(--ks-repeat-grid-item-width-${block.item_width})` } as React.CSSProperties : undefined} ref={scroll} role="status" aria-label="불러오는 중">
     {block.grouped && <div className="ks-view-group" aria-hidden="true"><span className="ks-data-skeleton"><i /></span></div>}
     {icons ? <IconTileSkeleton count={columns * 2} status={false} /> : grid
@@ -141,6 +147,8 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   const grid = block.layout === "grid";
   const icons = block.layout === "icons";
   const strip = block.layout === "strip";
+  const small = strip && block.size === "small";
+  const [edges, setEdges] = useState({ start: false, end: false });
   const [columns, setColumns] = useState(1);
   const measuredColumns = useRef<number | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -181,12 +189,15 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
       if (block.grouped) result.push({ kind: "heading", title: group.title, meta: group.meta, groupKey: groupKey(group, groupIndex), collapsible: Boolean(group.collapsible), collapsed });
       if (collapsed) continue;
       if (block.grouped && group.status) result.push({ kind: "status", group });
-      const step = activeColumns;
-      for (let i = 0; i < group.items.length; i += step) result.push({ kind: "items", items: group.items.slice(i, i + step), start: start + i });
+      for (let i = 0; i < group.items.length;) {
+        const step = small && isStripChip(group.items[i]) && group.items[i + 1] && isStripChip(group.items[i + 1]) ? 2 : activeColumns;
+        result.push({ kind: "items", items: group.items.slice(i, i + step), start: start + i });
+        i += step;
+      }
       start += group.items.length;
     }
     return result;
-  }, [grouped, hasItems, block.grouped, activeColumns, collapsedGroups, selected]);
+  }, [grouped, hasItems, block.grouped, activeColumns, collapsedGroups, selected, small]);
   const rowKeys = useMemo(() => rows.map((row) => row.kind === "items" ? row.items.map((item) => item.key) : []), [rows]);
   // 가상 목록이 줄 높이를 기억할 때 쓰는 줄 정체성. 항목 줄은 자리와 담긴 항목으로, 머리 줄과
   // 상태 줄은 종류와 글까지 넣어 구분한다. 머리 줄과 상태 줄의 키가 비어 있으면 장면이
@@ -209,6 +220,17 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
     return () => observer.disconnect();
   });
   const { virtual, resizeAnchor } = useVirtualRows(rows.length, grid ? 220 : icons || strip ? DEFAULT_VIRTUAL_ROW_ESTIMATE * 3 : DEFAULT_VIRTUAL_ROW_ESTIMATE, scroll, strip, undefined, undefined, rowKeys, { start: block.grouped && !strip ? headingHeight : 0, end: 0 }, rowIds);
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!strip || !element) return;
+    const update = () => setEdges({ start: element.scrollLeft > 1, end: element.scrollLeft + element.clientWidth < element.scrollWidth - 1 });
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    element.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => { observer.disconnect(); element.removeEventListener("scroll", update); };
+  }, [strip, rows.length, virtual.getTotalSize()]);
   const rowOf = (index: number) => Math.max(0, rows.findIndex((row) => row.kind === "items" && index >= row.start && index < row.start + row.items.length));
   const currentValue = useBinding(`${pointer}/current`, block.current ?? null);
   const disabledValue = useBinding(`${pointer}/disabled`, block.disabled ?? false);
@@ -240,7 +262,7 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   const anchorKey = multiple ? current : selected;
   const anchorIndex = items.findIndex((item) => item.key === anchorKey);
   resizeAnchor.current = anchorIndex < 0 ? null : rowOf(anchorIndex);
-  const roving = useRoving(items, multiple ? current : selected, scroll, virtual, rowOf, multiple, !multiple || currentValue.status !== "loading");
+  const roving = useRoving(items, multiple ? current : selected, scroll, virtual, rowOf, multiple, !multiple || currentValue.status !== "loading", small);
   // 앱이 현재 칸을 바꾸면(탐색기에서 파일 열기처럼 이 목록의 입력이 아닌 것) 그 칸이 보이게 하고 키보드 기준을 옮긴다.
   const revealed = useRef<string | null>(null);
   useEffect(() => {
@@ -306,9 +328,10 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
       const plain = !event.ctrlKey && !event.shiftKey;
       const activate = plain && (mouse ? event.detail <= 1 : "key" in event && (event.key === "Enter" || event.key === " "));
       if (mouse && plain && event.detail > 1 && (multiple || item.selectable === false)) return;
-      if (strip && activate && !block.on_select && !block.on_activate && isMedia(item.image)) {
-        setPreview({ source: { kind: "media", media: item.image }, name: item.title, trigger: event.currentTarget });
-        return;
+      if (strip && activate && !block.on_select && !block.on_activate) {
+        if (isMedia(item.preview)) { setPreview({ source: { kind: "media", media: item.preview }, name: item.title, trigger: event.currentTarget }); return; }
+        if (item.link) { openExternalLink(item.link, data); return; }
+        if (isMedia(item.image)) { setPreview({ source: { kind: "media", media: item.image }, name: item.title, trigger: event.currentTarget }); return; }
       }
       if (item.selectable === false) {
         if ((!mouse || plain) && block.on_activate) void draft.send({ keys: [], item: item as unknown as JsonValue, select: false, activate: item.key });
@@ -334,7 +357,7 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   const heading = (entry: Extract<Row, { kind: "heading" }>) => entry.collapsible ? <div className="ks-feed-group-head" role="button" tabIndex={0} aria-expanded={!entry.collapsed} onClick={() => setCollapsedGroups((old) => ({ ...old, [entry.groupKey]: !entry.collapsed }))} onKeyDown={(event) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setCollapsedGroups((old) => ({ ...old, [entry.groupKey]: !entry.collapsed })); }
   }}><GroupHeading title={entry.title} meta={entry.meta} /><span className="ks-feed-group-chevron" aria-hidden="true"><DataIcon name={entry.collapsed ? "chevron-right" : "chevron-down"} /></span></div> : <GroupHeading title={entry.title} meta={entry.meta} />;
-  return <><div {...blockRoot} className={`ks-data-view ks-list${grid ? " is-grid" : icons ? " is-icons" : strip ? " is-strip" : ""}`} style={block.item_width ? { "--ks-list-grid-width": `var(--ks-repeat-grid-item-width-${block.item_width})` } as React.CSSProperties : undefined} ref={scroll} role={block.on_remove ? "list" : "listbox"} aria-multiselectable={!block.on_remove && multiple ? true : undefined} aria-label="목록"
+  return <><div {...blockRoot} className={`ks-data-view ks-list${grid ? " is-grid" : icons ? " is-icons" : strip ? ` is-strip${small ? " is-small" : ""}${edges.start ? " fade-start" : ""}${edges.end ? " fade-end" : ""}` : ""}`} style={block.item_width ? { "--ks-list-grid-width": `var(--ks-repeat-grid-item-width-${block.item_width})` } as React.CSSProperties : undefined} ref={scroll} role={block.on_remove ? "list" : "listbox"} aria-multiselectable={!block.on_remove && multiple ? true : undefined} aria-label="목록"
     onMouseDownCapture={(event) => {
       pointerFocus.current = items[roving.focus]?.key ?? null;
       pointerTarget.current = event.target;
@@ -363,7 +386,7 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
       const rowStyle = entry.kind === "items" && icons
         ? { gridTemplateColumns: `repeat(${activeColumns}, minmax(0, 1fr))` } as React.CSSProperties
         : undefined;
-      return <div className={entry.kind === "status" ? "ks-load-more ks-list-group-row" : entry.kind === "items" ? grid ? "ks-list-grid-row" : icons ? "ks-icon-grid ks-list-icon-row" : undefined : undefined} key={entry.kind === "heading" ? `heading:${entry.groupKey}` : row.key} data-index={row.index} data-row-key={entry.kind === "status" ? entry.group.key ?? entry.group.title : undefined} ref={virtual.measureElement} style={strip ? { position: "absolute", top: 0, left: 0, width: "var(--ks-repeat-grid-item-width-small)", transform: `translateX(${row.start}px)` } : { position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start}px)`, ...rowStyle }}>
+      return <div className={entry.kind === "status" ? "ks-load-more ks-list-group-row" : entry.kind === "items" ? grid ? "ks-list-grid-row" : icons ? "ks-icon-grid ks-list-icon-row" : small ? "ks-list-strip-column" : undefined : undefined} key={entry.kind === "heading" ? `heading:${entry.groupKey}` : row.key} data-index={row.index} data-row-key={entry.kind === "status" ? entry.group.key ?? entry.group.title : undefined} ref={virtual.measureElement} style={strip ? { position: "absolute", top: 0, left: 0, width: small ? "max-content" : "var(--ks-repeat-grid-item-width-small)", transform: `translateX(${row.start}px)` } : { position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start}px)`, ...rowStyle }}>
         {entry.kind === "heading" ? heading(entry) : entry.kind === "status" ? (() => {
           const { group } = entry; const status = group.status!;
           const index = block.group_actions?.findIndex((action) => action.key === group.action) ?? -1;
@@ -377,7 +400,7 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
               text={<>{status.message ?? (status.state === "empty" ? "없음" : "")}{status.code ? <> <ErrorId id={status.code} /></> : null}</>} action={button} /> : null}</div>;
         })() : entry.items.map((item, n) => {
           const index = entry.start + n; const active = item.selectable !== false && (multiple ? draft.draft.keys.includes(item.key) : item.key === selected);
-          return <ListRow item={item} index={index} length={items.length} active={active} current={multiple && current === item.key} focused={roving.focus === index} grid={grid || strip} icons={icons} circle={block.image_shape === "circle"} handlers={handlers} readOnly={disabled || (!block.on_select && !block.on_activate && !block.on_remove && !isMedia(item.image) && !block.item_menu?.length)} removable={Boolean(block.on_remove)} disabled={disabled} key={item.key} />;
+          return <ListRow item={item} index={index} length={items.length} active={active} current={multiple && current === item.key} focused={roving.focus === index} grid={grid || strip} icons={icons} strip={strip} small={small} circle={block.image_shape === "circle"} handlers={handlers} readOnly={disabled || (!block.on_select && !block.on_activate && !block.on_remove && !isMedia(item.image) && !isMedia(item.preview) && !item.link && !block.item_menu?.length)} removable={Boolean(block.on_remove)} disabled={disabled} key={item.key} />;
         })}
       </div>;
     }); return strip ? <div className="ks-list-strip" style={{ position: "relative", width: virtual.getTotalSize() }}>{content}</div> : <VirtualSurface virtual={virtual}>{content}</VirtualSurface>; })()}

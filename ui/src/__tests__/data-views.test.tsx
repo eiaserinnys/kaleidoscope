@@ -32,6 +32,7 @@ afterEach(() => {
   cleanup();
   mediaRenders.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 it("문자열 key가 없는 표 행만 제외하고 개수를 알린다", async () => {
   setup({ type: "table", rows: [{ key: "good", name: "보이는 행" }, { name: "빠진 행" }, { key: 3, name: "잘못된 행" }], columns: [{ field: "name", label: "이름" }] } as unknown as Block);
@@ -89,6 +90,54 @@ it("띠에 항목을 한 줄로 두고 그림을 눌러 미리 본다", async ()
   expect(within(strip as HTMLElement).getByRole("option", { name: "다음" })).toBeTruthy();
   fireEvent.click(image);
   expect((await screen.findByRole("dialog")).getAttribute("aria-label")).toBe("그림");
+});
+it("작은 띠의 영상은 포스터 위에 표시를 그리고 영상 원본을 연다", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 72, 72));
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: vi.fn(() => "blob:video"), revokeObjectURL: vi.fn() }));
+  const { calls } = setup({ type: "list", layout: "strip", size: "small", items: [{ key: "a", title: "영상", image: { asset: "poster" }, preview: { asset: "clip" }, image_icon: "play", image_badge: "0:12" }] } as unknown as Block, {}, 73, { poster: "data:image/png;base64,iVBORw0KGgo=", clip: "data:video/mp4;base64,AAAA" });
+  const item = await screen.findByRole("option", { name: "영상" });
+  await waitFor(() => expect(item.querySelector("img")).toBeTruthy());
+  expect(item.querySelector(".ks-list-image-icon svg")).toBeTruthy();
+  expect(within(item).getByText("0:12")).toBeTruthy();
+  fireEvent.click(item);
+  await screen.findByRole("dialog", { name: "영상" });
+  await waitFor(() => expect(calls.mock.calls.some(([request]) => request.op === "data.media" && "asset" in request.media && request.media.asset === "clip" && request.max_px == null)).toBe(true));
+  await waitFor(() => expect(screen.getByRole("dialog").querySelector("video[controls]")).toBeTruthy());
+});
+it("그림 없는 링크는 칩으로 열고 다른 스킴은 무시한다", async () => {
+  vi.spyOn(window, "open").mockImplementation(() => null);
+  const { calls } = setup({ type: "list", layout: "strip", items: [{ key: "a", title: "출처", link: "https://example.com/" }, { key: "b", title: "금지", link: "file:///tmp/a" }] } as unknown as Block, {}, 73);
+  const item = await screen.findByRole("option", { name: "출처" });
+  expect(item.querySelector(".ks-list-strip-chip svg")).toBeTruthy();
+  expect(item.querySelector(".ks-list-external-icon")).toBeTruthy();
+  expect(item.textContent).toContain("출처");
+  fireEvent.click(item);
+  await waitFor(() => expect(calls).toHaveBeenCalledWith({ op: "external.open", window_id: "viewer-window", url: "https://example.com/" }));
+  fireEvent.click(screen.getByRole("option", { name: "금지" }));
+  expect(calls.mock.calls.filter(([request]) => request.op === "external.open")).toHaveLength(1);
+});
+it("띠 그림이 실패하면 항목을 칩으로 바꾼다", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 72, 72));
+  setup({ type: "list", layout: "strip", items: [{ key: "a", title: "실패 그림", image: { asset: "photo" } }] } as unknown as Block, {}, 73, { photo: "data:image/png;base64,iVBORw0KGgo=" });
+  const item = await screen.findByRole("option", { name: "실패 그림" });
+  await waitFor(() => expect(item.querySelector("img")).toBeTruthy());
+  fireEvent.error(item.querySelector("img")!);
+  expect(item.querySelector(".ks-list-strip-chip")).toBeTruthy();
+});
+it("겹침은 그림 있는 앞 세 항목만 그리며 조작할 수 없다", async () => {
+  setup({ type: "list", layout: "pile", items: [{ key: "0", title: "칩" }, ...[1, 2, 3, 4].map(n => ({ key: String(n), title: `그림 ${n}`, image: { asset: `p${n}` } }))] } as unknown as Block, {}, 73, Object.fromEntries([1, 2, 3, 4].map(n => [`p${n}`, "data:image/png;base64,iVBORw0KGgo="])));
+  const pile = await screen.findByRole("img", { name: "목록" });
+  expect(pile.querySelectorAll(".ks-media-thumbnail")).toHaveLength(3);
+  expect(pile.querySelector("button, a, [tabindex]")).toBeNull();
+});
+it("글 앞 아이콘과 작은 띠 제목의 접근성 이름을 표시한다", async () => {
+  setup({ type: "stack", children: [{ type: "text", value: "2", icon: "image" }, { type: "list", layout: "strip", size: "small", items: [{ key: "a", title: "사진 제목", image: { asset: "photo" } }] }] } as unknown as Block, {}, 73, { photo: "data:image/png;base64,iVBORw0KGgo=" });
+  const text = await screen.findByText("2");
+  expect(text.querySelector("svg")).toBeTruthy();
+  expect(text.getAttribute("tabindex")).toBeNull();
+  const item = await screen.findByRole("option", { name: "사진 제목" });
+  expect(item.textContent).not.toContain("사진 제목");
+  expect(item.getAttribute("title")).toBe("사진 제목");
 });
 it("다중 선택의 현재 칸은 바인딩에서 복원하고 바뀐 값이 지역 선택보다 우선한다", async () => {
   const { transport } = setup({ type: "list", layout: "grid", selection: "multiple", selected: { state: "choice" }, current: { state: "current" },

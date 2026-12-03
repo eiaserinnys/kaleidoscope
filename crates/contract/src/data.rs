@@ -1282,12 +1282,32 @@ pub struct ListItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub image: Option<MediaRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preview: Option<MediaRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub shape: Option<ListItemShape>,
     /// 상태 점. `icons`에서는 아이콘 오른쪽 위에, `rows`에서는 줄 앞 그림의 오른쪽 아래(그림이 없으면 제목 뒤)에 그린다.
     /// `true`는 주의(빨간) 점이고 tone 문자열은 그 의미 색이다. `grid`는 점을 그리지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub dot: Option<ListDot>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "contract.ts")]
+pub enum ListItemShape { Chip }
 
 /// `list` 항목의 상태 점 값. 켜고 끄는 불리언이거나 점 색을 고르는 의미 색이다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

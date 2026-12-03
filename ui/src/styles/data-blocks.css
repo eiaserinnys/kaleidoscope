@@ -294,6 +294,8 @@
 .ks-data-section-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: var(--ks-space-2); margin-inline-start: auto; }
 .ks-data-section-action, .ks-data-section-action > .ks-data-button { display: flex; align-items: center; }
 .ks-data-text { white-space: pre-wrap; overflow: auto; }
+.ks-data-text.has-icon { display: flex; align-items: center; gap: var(--ks-space-1); }
+.ks-data-text.has-icon > svg { flex: none; width: 1em; height: 1em; }
 .ks-data-text.is-body { font-size: var(--ks-type-body); }
 .ks-data-text.is-title { font-size: var(--ks-type-section); font-weight: 600; }
 .ks-data-text.is-meta { font-size: var(--ks-type-meta); color: var(--ks-color-muted); }

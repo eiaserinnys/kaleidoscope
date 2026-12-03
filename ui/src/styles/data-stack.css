@@ -58,6 +58,7 @@
 .ks-data-stack-item.is-fill > .ks-data-tabs { min-height: calc(var(--ks-pane-min-size) * 2); }
 .ks-data-stack-item:not(.is-fill) > .ks-data-stack { height: auto; }
 .ks-data-stack-item:not(.is-fill) > .ks-data-view { height: auto; overflow: visible; }
+.ks-data-stack-item:not(.is-fill) > .ks-data-view.is-strip { overflow-x: auto; overflow-y: hidden; }
 /* 높이를 배분하는 자리만 표지를 켠다. 내용 높이 쌓기와 가로 쌓기는 기본값을 쓴다. */
 .ks-data-window-body > .ks-data-stack.is-column,
 .ks-split:not(.is-stacked) > .ks-split-pane { --ks-fill-list-basis: 0; --ks-fill-list-height: 100%; --ks-fill-textarea-height: 100%; --ks-fill-textarea-max: none; --ks-fill-media-max: none; }
