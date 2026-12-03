@@ -1,4 +1,6 @@
 import atexit
+import io
+import json
 import os
 import re
 import socket
@@ -6,6 +8,7 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
+from PIL import Image, ImageChops, ImageStat
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -190,6 +193,75 @@ def scenario(probe):
         assert abs(box["x"] - image["x"]) <= 1 and abs(box["width"] - image["width"]) <= 1
         return app
 
+    def press_thumb(page, ctx):
+        app = expanded(page, ctx)
+        results = {}
+        for name in ("그림 2", "영상"):
+            item = strip(page).get_by_role("option", name=name, exact=True)
+            item.scroll_into_view_if_needed()
+            page.mouse.move(0, 0)
+            page.wait_for_timeout(150)
+            images = []
+            for state in ("rest", "hover", "press"):
+                if state == "hover":
+                    item.hover()
+                elif state == "press":
+                    page.mouse.down()
+                page.wait_for_timeout(150)
+                image = item.screenshot(path=str(ctx["out"] / f"thumb-{name}-{state}-{ctx['theme']}.png"))
+                images.append(Image.open(io.BytesIO(image)).convert("RGB"))
+            if name == "영상":
+                origin = item.bounding_box()
+                for selector in (".ks-list-image-icon svg", ".ks-list-image-badge .ks-badge"):
+                    box = item.locator(selector).bounding_box()
+                    area = images[2].crop((round(box["x"] - origin["x"]), round(box["y"] - origin["y"]), round(box["x"] - origin["x"] + box["width"]), round(box["y"] - origin["y"] + box["height"])))
+                    assert sum(1 for pixel in area.getdata() if min(pixel) > 220) >= 3, selector
+            page.mouse.move(0, 0)
+            page.mouse.up()
+            differences = [sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3 for a, b in zip(images, images[1:])]
+            results[name] = differences
+        (ctx["out"] / f"thumb-differences-{ctx['theme']}.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))
+        for name, differences in results.items():
+            assert min(differences) >= 10, (name, differences)
+        video = strip(page).get_by_role("option", name="영상", exact=True)
+        page.keyboard.press("Tab")
+        video.focus()
+        video.hover()
+        page.mouse.down()
+        assert video.evaluate("el => el.matches(':focus-visible') && ['Top','Right','Bottom','Left'].every(side => getComputedStyle(el, '::after')['border' + side + 'Style'] === 'dashed')")
+        assert video.locator(".ks-list-image-icon svg").evaluate("el => getComputedStyle(el).color") == "rgb(255, 255, 255)"
+        assert video.locator(".ks-list-image-badge .ks-badge").evaluate("el => getComputedStyle(el).color") == "rgb(255, 255, 255)"
+        page.screenshot(path=str(ctx["out"] / f"thumb-focus-press-{ctx['theme']}.png"))
+        page.mouse.move(0, 0)
+        page.mouse.up()
+        return app
+
+    def focus_stack(page, ctx):
+        app = expanded(page, ctx)
+        first = strip(page).get_by_role("option", name="그림 1", exact=True)
+        page.keyboard.press("Tab")
+        first.focus()
+        expected = ["그림 1", "그림 2", "그림 3", "영상", "아주 긴 외부 링크 제목을 말줄임으로 보여 주는 견본입니다", "파일", "포스터 없는 영상"]
+        for name in expected:
+            assert page.evaluate("document.activeElement?.getAttribute('aria-label')") == name
+            if name == expected[4]:
+                page.screenshot(path=str(ctx["out"] / f"focus-stack-top-{ctx['width']}-{ctx['theme']}.png"))
+            if name == "파일":
+                page.screenshot(path=str(ctx["out"] / f"focus-stack-bottom-{ctx['width']}-{ctx['theme']}.png"))
+            page.keyboard.press("ArrowRight")
+        for name in reversed(expected[-4:-1]):
+            page.keyboard.press("ArrowLeft")
+            assert page.evaluate("document.activeElement?.getAttribute('aria-label')") == name
+        file = strip(page).get_by_role("option", name="파일", exact=True)
+        file.hover()
+        hover = file.evaluate("el => getComputedStyle(el).backgroundColor")
+        page.mouse.down()
+        assert file.evaluate("el => getComputedStyle(el).backgroundColor") != hover
+        page.screenshot(path=str(ctx["out"] / f"press-chip-{ctx['width']}-{ctx['theme']}.png"))
+        page.mouse.move(0, 0)
+        page.mouse.up()
+        return app
+
     def focus_chip(page, ctx):
         app = expanded(page, ctx)
         first = strip(page).get_by_role("option", name="그림 1", exact=True)
@@ -277,6 +349,8 @@ def scenario(probe):
     probe.state("folded-wide", folded, widths=[1440], themes=["dark", "light"])
     probe.state("hover-chip", hover_chip, widths=[1440, 390], themes=["dark", "light"])
     probe.state("hover-thumb", hover_thumb, widths=[390], themes=["dark", "light"])
+    probe.state("press-thumb", press_thumb, widths=[1440], themes=["dark", "light"])
+    probe.state("focus-stack", focus_stack, widths=[1440, 360], themes=["dark", "light"])
     probe.state("focus-chip", focus_chip, widths=[1440, 390], themes=["dark", "light"])
     probe.state("focus-thumb-end", focus_thumb_end, widths=[390], themes=["dark", "light"])
     probe.state("loading", loading, widths=[1440, 390], themes=["dark", "light"])

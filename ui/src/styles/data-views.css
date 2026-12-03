@@ -149,8 +149,9 @@
 .ks-list.is-strip.is-small .ks-list-card:has(.ks-list-strip-chip) { height: var(--ks-control-height); border-radius: var(--ks-radius-bar); background: var(--ks-color-hover); }
 .ks-list.is-strip.is-small .ks-list-card:has(.ks-list-strip-chip):hover:not([aria-disabled="true"]) { background: var(--ks-color-pressed); }
 .ks-list.is-strip.is-small .ks-list-card:has(.ks-list-strip-chip):active:not([aria-disabled="true"]) { background: var(--ks-color-selection); }
-.ks-list.is-strip.is-small .ks-list-card:not(:has(.ks-list-strip-chip)):is(:hover, :focus-visible)::after { content: ""; position: absolute; inset: 0; z-index: 1; box-sizing: border-box; border-radius: inherit; pointer-events: none; }
-.ks-list.is-strip.is-small .ks-list-card:not(:has(.ks-list-strip-chip)):hover:not([aria-disabled="true"])::after { background: var(--ks-color-hover); }
+.ks-list.is-strip.is-small .ks-list-card:not(:has(.ks-list-strip-chip)):is(:hover, :active, :focus-visible)::after { content: ""; position: absolute; inset: 0; z-index: 1; box-sizing: border-box; border-radius: inherit; pointer-events: none; }
+.ks-list.is-strip.is-small .ks-list-card:not(:has(.ks-list-strip-chip)):hover:not([aria-disabled="true"])::after { background: color-mix(in srgb, var(--ks-color-on-color-dark) 16%, transparent); }
+.ks-list.is-strip.is-small .ks-list-card:not(:has(.ks-list-strip-chip)):active:not([aria-disabled="true"])::after { background: color-mix(in srgb, var(--ks-color-on-color-dark) 32%, transparent); }
 .ks-list.is-strip.is-small .ks-list-card:not(:has(.ks-list-strip-chip)):focus-visible::after { border: var(--ks-focus-width) dashed var(--ks-color-focus); }
 .ks-list.is-strip.is-small .ks-list-strip-image { width: calc(var(--ks-space-6) * 2 + var(--ks-space-2)); }
 .ks-list.is-strip.is-small .ks-list-strip-image.is-wide { width: calc(var(--ks-space-6) * 3 + var(--ks-space-4)); }
@@ -159,6 +160,7 @@
 .ks-list.is-strip.is-small .ks-list-card .ks-media-thumbnail.is-circle { border-radius: 50%; }
 .ks-list-strip-image { position: relative; display: block; }
 .ks-list-image-icon { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.ks-list.is-small :is(.ks-list-image-icon, .ks-list-image-badge) { z-index: 2; }
 .ks-list-image-icon > svg { box-sizing: content-box; padding: var(--ks-space-2); border-radius: 50%; background: var(--ks-color-surface-solid); color: var(--ks-color-text); }
 .ks-list.is-small .ks-list-image-icon > svg { padding: var(--ks-space-1); background: color-mix(in srgb, var(--ks-color-on-color-dark) 75%, transparent); color: var(--ks-color-on-color-light); }
 .ks-list.is-small .ks-list-image-icon > svg.lucide-play { fill: currentColor; }
