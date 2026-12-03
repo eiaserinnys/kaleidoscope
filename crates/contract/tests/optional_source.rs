@@ -18,8 +18,8 @@ fn app(blocks: u32, optional: Option<bool>) -> String {
 }
 
 #[test]
-fn block_set_is_71() {
-    assert_eq!(BLOCK_SET_VERSION, 71);
+fn block_set_is_72() {
+    assert_eq!(BLOCK_SET_VERSION, 72);
 }
 
 #[test]
