@@ -1203,7 +1203,7 @@ root_name: string, granted_at: string, };
 /**
  * 묶음 하나(`grouped`인 `list`와 `feed`). 머리에 제목과 부가 정보(개수 등)를 보인다.
  */
-export type Group<T> = { title: string, meta?: string, items: Array<T>, };
+export type Group<T> = { title: string, meta?: string, collapsible?: boolean, collapsed?: boolean, items: Array<T>, };
 
 /**
  * 묶음 자료가 고를 수 있는 앱 정의의 동작 자리.
@@ -1300,7 +1300,7 @@ export type ListDot = boolean | MetricTone;
 /**
  * 목록 전용 묶음 데이터. `action`은 앱 정의에 선언된 슬롯 키다.
  */
-export type ListGroup<T> = { title: string, meta?: string, items: Array<T>, key?: string, status?: ListGroupStatus, action?: string, };
+export type ListGroup<T> = { title: string, meta?: string, collapsible?: boolean, collapsed?: boolean, items: Array<T>, key?: string, status?: ListGroupStatus, action?: string, };
 
 export type ListGroupState = "loading" | "empty" | "error";
 
@@ -1328,7 +1328,7 @@ meta?: string,
 /**
  * 항목의 표시 색(`#rrggbb`). 앞의 점이나 막대로 보인다.
  */
-color?: string, badges?: Array<Badge>, 
+color?: string, badges?: Array<Badge>, lead_badges?: Array<Badge>, chips?: Array<Badge>, 
 /**
  * 줄 보기에서는 앞의 작은 그림, 격자 보기에서는 칸의 그림.
  */
@@ -1339,7 +1339,7 @@ image?: MediaRef,
  */
 dot?: ListDot, };
 
-export type ListLayout = "rows" | "grid" | "icons";
+export type ListLayout = "rows" | "grid" | "icons" | "strip";
 
 export type ListSelection = "single" | "multiple";
 

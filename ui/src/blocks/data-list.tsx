@@ -35,7 +35,7 @@ function ListDotMark({ tone }: { tone: MetricTone }) {
   return <i className={`ks-list-dot tone-${tone}`} aria-hidden="true" />;
 }
 const validItem = (v: unknown): v is ListItem => isRecord(v) && typeof v.key === "string" && typeof v.title === "string";
-type Row = { kind: "heading"; title: string; meta?: string } | { kind: "status"; group: ListGroup<ListItem> } | { kind: "items"; items: ListItem[]; start: number };
+type Row = { kind: "heading"; title: string; meta?: string; groupKey: string; collapsible: boolean; collapsed: boolean } | { kind: "status"; group: ListGroup<ListItem> } | { kind: "items"; items: ListItem[]; start: number };
 type ListHandlers = {
   focus: (index: number) => void;
   keyDown: (event: React.KeyboardEvent<HTMLElement>, index: number, item: ListItem) => void;
@@ -45,9 +45,10 @@ type ListHandlers = {
 };
 const ListRow = memo(function ListRow({ item, index, length, active, current, focused, grid, icons, circle, handlers, readOnly, removable, disabled }: { item: ListItem; index: number; length: number; active: boolean; current: boolean; focused: boolean; grid: boolean; icons: boolean; circle: boolean; handlers: React.RefObject<ListHandlers>; readOnly: boolean; removable: boolean; disabled: boolean }) {
   const ref = useRef<HTMLButtonElement>(null);
+  const rail = !grid && !icons && (item.lead_badges != null || item.chips != null);
   useLayoutEffect(() => {
     const row = ref.current;
-    if (!row || grid || icons) return;
+    if (!row || grid || icons || rail) return;
     const group = row.querySelector<HTMLElement>(":scope > .ks-view-badges");
     const badges = [...(group?.children ?? [])] as HTMLElement[];
     const meta = row.querySelector<HTMLElement>(":scope > .ks-view-meta");
@@ -75,7 +76,7 @@ const ListRow = memo(function ListRow({ item, index, length, active, current, fo
     observer.observe(row);
     update();
     return () => observer.disconnect();
-  }, [item, grid, icons]);
+  }, [item, grid, icons, rail]);
   const icon = typeof item.icon === "string" && (ICON_NAMES as readonly string[]).includes(item.icon) ? item.icon : undefined;
   const itemTone = dotTone(item.dot);
   const rowTone = grid || icons ? null : itemTone;
@@ -85,7 +86,7 @@ const ListRow = memo(function ListRow({ item, index, length, active, current, fo
     role={removable ? "button" : "option"} aria-disabled={disabled || undefined} aria-setsize={removable ? undefined : length} aria-posinset={removable ? undefined : index + 1} aria-selected={removable || item.selectable === false ? undefined : active} aria-pressed={removable ? active : undefined} aria-label={item.title} data-row-key={item.key} data-ks-comment-key={removable ? undefined : encodeCommentKey(item.key)} data-ks-share-readonly={readOnly || undefined} data-focus-index={index} tabIndex={focused ? 0 : -1}
     onFocus={() => handlers.current.focus(index)} onKeyDown={(event) => handlers.current.keyDown(event, index, item)} onClick={(event) => handlers.current.choose(item, event)} onContextMenu={(event) => handlers.current.menu(event, item)} /> : <button ref={ref} type="button" role={removable ? "button" : "option"} aria-disabled={disabled || undefined} aria-setsize={removable ? undefined : length} aria-posinset={removable ? undefined : index + 1} aria-selected={removable || item.selectable === false ? undefined : active} aria-pressed={removable ? active : undefined} aria-label={item.title} data-row-key={item.key} data-ks-comment-key={removable ? undefined : encodeCommentKey(item.key)} data-ks-share-readonly={readOnly || undefined} data-focus-index={index} tabIndex={focused ? 0 : -1} className={`${grid ? "ks-list-card" : "ks-row ks-list-row"}${active ? " is-selected" : ""}${grid && current ? " is-current" : ""}`} onFocus={() => handlers.current.focus(index)} onKeyDown={(event) => handlers.current.keyDown(event, index, item)} onClick={(event) => handlers.current.choose(item, event)} onContextMenu={(event) => handlers.current.menu(event, item)}>
     {grid ? isMedia(item.image) || !icon ? <MediaThumbnail media={isMedia(item.image) ? item.image : null} className={circle ? "is-circle" : ""} /> : <span className="ks-media-thumbnail ks-list-grid-icon"><DataIcon name={icon} size="empty" /></span> : lead ? rowTone ? <span className={`ks-list-lead${circle && !icon ? " is-circle" : ""}`}>{lead}<ListDotMark tone={rowTone} /></span> : lead : validColor(item.color) ? <span className="ks-list-color" style={{ background: item.color }} /> : null}
-    <span className="ks-list-content">{rowTone && !lead ? <span className="ks-list-title-line">{title}<ListDotMark tone={rowTone} /></span> : title}{typeof item.subtitle === "string" && <span className="ks-view-meta">{item.subtitle}</span>}</span>
+    <span className={`ks-list-content${rail ? " has-chips" : ""}`}>{rail || (rowTone && !lead) ? <span className="ks-list-title-line">{rail && <Badges values={item.lead_badges} />}{title}{rowTone && !lead && <ListDotMark tone={rowTone} />}</span> : title}{typeof item.subtitle === "string" && <span className="ks-view-meta">{item.subtitle}</span>}{rail && <Badges values={item.chips} />}</span>
     {!grid && <Badges values={item.badges} />}{typeof item.meta === "string" && <span className="ks-view-meta">{item.meta}</span>}{grid && <Badges values={item.badges} />}
   </button>;
   return removable ? <div data-ks-comment-key={encodeCommentKey(item.key)} role="listitem" onFocus={() => handlers.current.focus(index)} data-list-index={index} className={`ks-list-item${grid || icons ? " is-grid" : ""}${active ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}>{row}<IconButton className="ks-list-remove" disabled={disabled} aria-label={`${item.title} 빼기`} onClick={() => handlers.current.remove(item)}><X /></IconButton></div> : row;
@@ -117,10 +118,29 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   const menu = useItemMenu(block.item_menu, pointer);
   const grouped = useMemo(() => listGroups(value, Boolean(block.grouped), validItem), [value, block.grouped]);
   const parentScope = useItemScope();
-  const items = useMemo(() => grouped.flatMap((group) => group.items), [grouped]);
+  const selectedValue = useBinding(`${pointer}/selected`, block.selected ?? null);
+  const selected = selectedValue.status === "ready" ? selectedValue.value : null;
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const groupKey = (group: ListGroup<ListItem>, index: number) => `${index}:${group.key ?? group.title}`;
+  const hasSelected = (group: ListGroup<ListItem>) => group.items.some((item) => Array.isArray(selected) ? selected.includes(item.key) : selected === item.key);
+  useEffect(() => {
+    setCollapsedGroups((current) => {
+      const next = { ...current };
+      let changed = false;
+      grouped.forEach((group, index) => {
+        const key = groupKey(group, index);
+        if (hasSelected(group) && next[key]) { delete next[key]; changed = true; }
+      });
+      return changed ? next : current;
+    });
+  }, [selected, grouped]);
+  const isCollapsed = (group: ListGroup<ListItem>, index: number) => Boolean(group.collapsible && (collapsedGroups[groupKey(group, index)] ?? (group.collapsed && !hasSelected(group))));
+  const items = useMemo(() => grouped.flatMap((group, index) => isCollapsed(group, index) ? [] : group.items), [grouped, collapsedGroups, selected]);
+  const hasItems = grouped.some((group) => group.items.length > 0);
   const hasStatus = grouped.some((group) => group.status);
   const grid = block.layout === "grid";
   const icons = block.layout === "icons";
+  const strip = block.layout === "strip";
   const [columns, setColumns] = useState(1);
   const measuredColumns = useRef<number | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -155,16 +175,18 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   }, [grid, block.item_width]);
   const rows = useMemo(() => {
     const result: Row[] = []; let start = 0;
-    for (const group of grouped) {
-      if (!items.length && !group.status) continue;
-      if (block.grouped) result.push({ kind: "heading", title: group.title, meta: group.meta });
+    for (const [groupIndex, group] of grouped.entries()) {
+      if (!hasItems && !group.status) continue;
+      const collapsed = isCollapsed(group, groupIndex);
+      if (block.grouped) result.push({ kind: "heading", title: group.title, meta: group.meta, groupKey: groupKey(group, groupIndex), collapsible: Boolean(group.collapsible), collapsed });
+      if (collapsed) continue;
       if (block.grouped && group.status) result.push({ kind: "status", group });
       const step = activeColumns;
       for (let i = 0; i < group.items.length; i += step) result.push({ kind: "items", items: group.items.slice(i, i + step), start: start + i });
       start += group.items.length;
     }
     return result;
-  }, [grouped, items.length, block.grouped, activeColumns]);
+  }, [grouped, hasItems, block.grouped, activeColumns, collapsedGroups, selected]);
   const rowKeys = useMemo(() => rows.map((row) => row.kind === "items" ? row.items.map((item) => item.key) : []), [rows]);
   // 가상 목록이 줄 높이를 기억할 때 쓰는 줄 정체성. 항목 줄은 자리와 담긴 항목으로, 머리 줄과
   // 상태 줄은 종류와 글까지 넣어 구분한다. 머리 줄과 상태 줄의 키가 비어 있으면 장면이
@@ -172,13 +194,13 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   const rowIds = useMemo(() => rows.map((row, index) => row.kind === "items"
     ? `${index}\u0000${row.items.map((item) => item.key).join("\u0001")}`
     : row.kind === "heading"
-      ? `${index}\u0000heading\u0000${row.title}\u0000${row.meta ?? ""}`
+      ? `${index}\u0000heading\u0000${row.title}\u0000${row.meta ?? ""}\u0000${row.collapsed}`
       : `${index}\u0000status\u0000${row.group.key ?? row.group.title}\u0000${row.group.status?.state ?? ""}\u0000${row.group.status?.message ?? ""}\u0000${row.group.status?.code ?? ""}`), [rows]);
   useScrollbarFlapHold(scroll, grid, rows.length);
   const [headingHeight, setHeadingHeight] = useState(0);
   useLayoutEffect(() => {
     if (!block.grouped || !scroll.current) return;
-    const heading = scroll.current.querySelector<HTMLElement>(".ks-view-group");
+    const heading = scroll.current.querySelector<HTMLElement>(".ks-feed-group-head, .ks-view-group");
     if (!heading) return;
     const measure = () => setHeadingHeight(heading.getBoundingClientRect().height);
     measure();
@@ -186,13 +208,11 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
     observer.observe(heading);
     return () => observer.disconnect();
   });
-  const { virtual, resizeAnchor } = useVirtualRows(rows.length, grid ? 220 : icons ? DEFAULT_VIRTUAL_ROW_ESTIMATE * 3 : DEFAULT_VIRTUAL_ROW_ESTIMATE, scroll, false, undefined, undefined, rowKeys, { start: block.grouped ? headingHeight : 0, end: 0 }, rowIds);
+  const { virtual, resizeAnchor } = useVirtualRows(rows.length, grid ? 220 : icons || strip ? DEFAULT_VIRTUAL_ROW_ESTIMATE * 3 : DEFAULT_VIRTUAL_ROW_ESTIMATE, scroll, strip, undefined, undefined, rowKeys, { start: block.grouped && !strip ? headingHeight : 0, end: 0 }, rowIds);
   const rowOf = (index: number) => Math.max(0, rows.findIndex((row) => row.kind === "items" && index >= row.start && index < row.start + row.items.length));
-  const selectedValue = useBinding(`${pointer}/selected`, block.selected ?? null);
   const currentValue = useBinding(`${pointer}/current`, block.current ?? null);
   const disabledValue = useBinding(`${pointer}/disabled`, block.disabled ?? false);
   const disabled = disabledValue.status === "ready" && disabledValue.value === true;
-  const selected = selectedValue.status === "ready" ? selectedValue.value : null;
   const multiple = block.selection === "multiple";
   const selectedKeys = useMemo(() => Array.isArray(selected) ? selected.filter((key): key is string => typeof key === "string") : [], [selected]);
   type SelectionDraft = { keys: string[]; item: JsonValue; activate?: string; select?: boolean };
@@ -286,6 +306,10 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
       const plain = !event.ctrlKey && !event.shiftKey;
       const activate = plain && (mouse ? event.detail <= 1 : "key" in event && (event.key === "Enter" || event.key === " "));
       if (mouse && plain && event.detail > 1 && (multiple || item.selectable === false)) return;
+      if (strip && activate && !block.on_select && !block.on_activate && isMedia(item.image)) {
+        setPreview({ source: { kind: "media", media: item.image }, name: item.title, trigger: event.currentTarget });
+        return;
+      }
       if (item.selectable === false) {
         if ((!mouse || plain) && block.on_activate) void draft.send({ keys: [], item: item as unknown as JsonValue, select: false, activate: item.key });
       } else if (multiple) {
@@ -304,10 +328,13 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   const virtualRows = virtual.getVirtualItems();
   const footer = useLoadMore(more, rows.length, virtualRows.at(-1)?.index ?? -1, data, useWindowVisible(context), icons ? <IconTileSkeleton count={activeColumns} /> : undefined, items.length);
   if (value === null && !more) return null;
-  if (!items.length && !more && !hasStatus) return <NoItems rootProps={blockRoot} />;
+  if (!hasItems && !more && !hasStatus) return <NoItems rootProps={blockRoot} />;
   const first = virtual.getVirtualItemForOffset(virtual.scrollOffset ?? 0)?.index ?? 0;
   const currentHeading = block.grouped ? rows.slice(0, first + 1).reverse().find((row) => row.kind === "heading") : undefined;
-  return <><div {...blockRoot} className={`ks-data-view ks-list${grid ? " is-grid" : icons ? " is-icons" : ""}`} style={block.item_width ? { "--ks-list-grid-width": `var(--ks-repeat-grid-item-width-${block.item_width})` } as React.CSSProperties : undefined} ref={scroll} role={block.on_remove ? "list" : "listbox"} aria-multiselectable={!block.on_remove && multiple ? true : undefined} aria-label="목록"
+  const heading = (entry: Extract<Row, { kind: "heading" }>) => entry.collapsible ? <div className="ks-feed-group-head" role="button" tabIndex={0} aria-expanded={!entry.collapsed} onClick={() => setCollapsedGroups((old) => ({ ...old, [entry.groupKey]: !entry.collapsed }))} onKeyDown={(event) => {
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setCollapsedGroups((old) => ({ ...old, [entry.groupKey]: !entry.collapsed })); }
+  }}><GroupHeading title={entry.title} meta={entry.meta} /><span className="ks-feed-group-chevron" aria-hidden="true"><DataIcon name={entry.collapsed ? "chevron-right" : "chevron-down"} /></span></div> : <GroupHeading title={entry.title} meta={entry.meta} />;
+  return <><div {...blockRoot} className={`ks-data-view ks-list${grid ? " is-grid" : icons ? " is-icons" : strip ? " is-strip" : ""}`} style={block.item_width ? { "--ks-list-grid-width": `var(--ks-repeat-grid-item-width-${block.item_width})` } as React.CSSProperties : undefined} ref={scroll} role={block.on_remove ? "list" : "listbox"} aria-multiselectable={!block.on_remove && multiple ? true : undefined} aria-label="목록"
     onMouseDownCapture={(event) => {
       pointerFocus.current = items[roving.focus]?.key ?? null;
       pointerTarget.current = event.target;
@@ -326,8 +353,8 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
         event.preventDefault(); event.stopPropagation(); anchor.current = null; submit([], null);
       }
     }}>
-    {currentHeading?.kind === "heading" && first > 0 ? <div className="ks-view-sticky"><GroupHeading title={currentHeading.title} meta={currentHeading.meta} /></div> : null}
-    {!items.length && !hasStatus ? <NoItems /> : <VirtualSurface virtual={virtual}>{virtualRows.map((row) => {
+    {!strip && currentHeading?.kind === "heading" && first > 0 ? <div className="ks-view-sticky">{heading(currentHeading)}</div> : null}
+    {(() => { const content = virtualRows.map((row) => {
       const entry = rows[row.index];
       // 아이콘 줄은 묶은 열 수를 그대로 그린다. 스크롤 막대가 생겨 칸 폭이 잠깐 줄면
       // auto-fill이 한 칸 모자란 폭으로 접어 두 줄이 되고, 그 두 줄 높이가 줄 묶음의
@@ -336,8 +363,8 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
       const rowStyle = entry.kind === "items" && icons
         ? { gridTemplateColumns: `repeat(${activeColumns}, minmax(0, 1fr))` } as React.CSSProperties
         : undefined;
-      return <div className={entry.kind === "status" ? "ks-load-more ks-list-group-row" : entry.kind === "items" ? grid ? "ks-list-grid-row" : icons ? "ks-icon-grid ks-list-icon-row" : undefined : undefined} key={row.key} data-index={row.index} data-row-key={entry.kind === "status" ? entry.group.key ?? entry.group.title : undefined} ref={virtual.measureElement} style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start}px)`, ...rowStyle }}>
-        {entry.kind === "heading" ? <GroupHeading title={entry.title} meta={entry.meta} /> : entry.kind === "status" ? (() => {
+      return <div className={entry.kind === "status" ? "ks-load-more ks-list-group-row" : entry.kind === "items" ? grid ? "ks-list-grid-row" : icons ? "ks-icon-grid ks-list-icon-row" : undefined : undefined} key={entry.kind === "heading" ? `heading:${entry.groupKey}` : row.key} data-index={row.index} data-row-key={entry.kind === "status" ? entry.group.key ?? entry.group.title : undefined} ref={virtual.measureElement} style={strip ? { position: "absolute", top: 0, left: 0, width: "var(--ks-repeat-grid-item-width-small)", transform: `translateX(${row.start}px)` } : { position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start}px)`, ...rowStyle }}>
+        {entry.kind === "heading" ? heading(entry) : entry.kind === "status" ? (() => {
           const { group } = entry; const status = group.status!;
           const index = block.group_actions?.findIndex((action) => action.key === group.action) ?? -1;
           const action = index < 0 ? undefined : block.group_actions?.[index];
@@ -350,10 +377,10 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
               text={<>{status.message ?? (status.state === "empty" ? "없음" : "")}{status.code ? <> <ErrorId id={status.code} /></> : null}</>} action={button} /> : null}</div>;
         })() : entry.items.map((item, n) => {
           const index = entry.start + n; const active = item.selectable !== false && (multiple ? draft.draft.keys.includes(item.key) : item.key === selected);
-          return <ListRow item={item} index={index} length={items.length} active={active} current={multiple && current === item.key} focused={roving.focus === index} grid={grid} icons={icons} circle={block.image_shape === "circle"} handlers={handlers} readOnly={disabled || (!block.on_select && !block.on_activate && !block.on_remove && !isMedia(item.image) && !block.item_menu?.length)} removable={Boolean(block.on_remove)} disabled={disabled} key={item.key} />;
+          return <ListRow item={item} index={index} length={items.length} active={active} current={multiple && current === item.key} focused={roving.focus === index} grid={grid || strip} icons={icons} circle={block.image_shape === "circle"} handlers={handlers} readOnly={disabled || (!block.on_select && !block.on_activate && !block.on_remove && !isMedia(item.image) && !block.item_menu?.length)} removable={Boolean(block.on_remove)} disabled={disabled} key={item.key} />;
         })}
       </div>;
-    })}</VirtualSurface>}
+    }); return strip ? <div className="ks-list-strip" style={{ position: "relative", width: virtual.getTotalSize() }}>{content}</div> : <VirtualSurface virtual={virtual}>{content}</VirtualSurface>; })()}
     {footer}
   </div>{menu.dialog}{preview && <AttachmentPreview request={preview} onClose={closePreview} />}</>;
 }
