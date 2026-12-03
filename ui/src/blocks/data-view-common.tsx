@@ -20,7 +20,7 @@ export function listGroups<T>(value: unknown, grouped: boolean, valid: (item: un
     const status: ListGroup<T>["status"] = isRecord(g.status) && (g.status.state === "loading" || g.status.state === "empty" || g.status.state === "error") ? {
       state: g.status.state, message: typeof g.status.message === "string" ? g.status.message : undefined, code: typeof g.status.code === "string" ? g.status.code : undefined,
     } : undefined;
-    return { title: g.title as string, meta: typeof g.meta === "string" ? g.meta : undefined, items: asArray(g.items).filter(valid), original: g, status, action: typeof g.action === "string" ? g.action : undefined, key: typeof g.key === "string" ? g.key : undefined };
+    return { title: g.title as string, meta: typeof g.meta === "string" ? g.meta : undefined, collapsible: g.collapsible === true, collapsed: g.collapsed === true, items: asArray(g.items).filter(valid), original: g, status, action: typeof g.action === "string" ? g.action : undefined, key: typeof g.key === "string" ? g.key : undefined };
   });
 }
 export function asBadges(value: unknown): BadgeValue[] { return asArray(value).filter(isBadge); }

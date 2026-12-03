@@ -57,6 +57,39 @@ function setup(ui: Block, state: AppDefinition["state"] = {}, blocks = 4, media?
   render(<AppWindowContent store={store} windowId="viewer-window" />);
   return { calls, transport, originalCall, store };
 }
+it("목록 줄은 앞 배지, 제목, 부제, 줄바꿈 칩 순서와 오른쪽 배지를 표시한다", async () => {
+  setup({ type: "list", items: [{ key: "a", title: "제목", subtitle: "부제", lead_badges: [{ text: "앞" }], chips: [{ text: "칩" }], badges: [{ text: "오른쪽" }], meta: "시각" }] } as unknown as Block, {}, 72);
+  const row = await screen.findByRole("option", { name: "제목" });
+  const content = row.querySelector(".ks-list-content")!;
+  expect(content.textContent).toBe("앞제목부제칩");
+  expect(content.querySelector(".ks-list-title-line")?.textContent).toBe("앞제목");
+  expect(content.lastElementChild?.textContent).toBe("칩");
+  expect((row.querySelector(":scope > .ks-view-badges") as HTMLElement).style.display).not.toBe("none");
+  expect((row.querySelector(":scope > .ks-view-meta") as HTMLElement).style.display).not.toBe("none");
+});
+it("목록 묶음을 접고 펼치며 선택된 묶음은 처음부터 펼친다", async () => {
+  setup({ type: "list", grouped: true, selected: { state: "choice" }, items: [
+    { title: "접힌 묶음", collapsible: true, collapsed: true, items: [{ key: "a", title: "숨긴 항목" }] },
+    { title: "선택 묶음", collapsible: true, collapsed: true, items: [{ key: "b", title: "선택 항목" }] },
+  ] } as unknown as Block, { choice: "b" }, 72);
+  const heading = await screen.findByRole("button", { name: "접힌 묶음" });
+  expect(heading.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("숨긴 항목")).toBeNull();
+  expect(screen.getByRole("button", { name: "선택 묶음" }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("선택 항목")).toBeTruthy();
+  fireEvent.click(heading);
+  expect(heading.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("숨긴 항목")).toBeTruthy();
+});
+it("띠에 항목을 한 줄로 두고 그림을 눌러 미리 본다", async () => {
+  setup({ type: "list", layout: "strip", items: [{ key: "a", title: "그림", image: { asset: "photo" } }, { key: "b", title: "다음" }] } as unknown as Block, {}, 72, { photo: "data:image/png;base64,iVBORw0KGgo=" });
+  const image = await screen.findByRole("option", { name: "그림" });
+  const strip = image.closest(".ks-list-strip");
+  expect(strip).not.toBeNull();
+  expect(within(strip as HTMLElement).getByRole("option", { name: "다음" })).toBeTruthy();
+  fireEvent.click(image);
+  expect((await screen.findByRole("dialog")).getAttribute("aria-label")).toBe("그림");
+});
 it("다중 선택의 현재 칸은 바인딩에서 복원하고 바뀐 값이 지역 선택보다 우선한다", async () => {
   const { transport } = setup({ type: "list", layout: "grid", selection: "multiple", selected: { state: "choice" }, current: { state: "current" },
     items: ["a", "b", "c"].map(key => ({ key, title: key })), on_select: { set_state: "choice" } } as unknown as Block,

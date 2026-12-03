@@ -1272,6 +1272,12 @@ pub struct ListItem {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<Badge>>")]
     pub badges: Vec<Badge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Badge>>")]
+    pub lead_badges: Vec<Badge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Badge>>")]
+    pub chips: Vec<Badge>,
     /// 줄 보기에서는 앞의 작은 그림, 격자 보기에서는 칸의 그림.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1300,6 +1306,12 @@ pub struct Group<T> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub meta: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub collapsible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub collapsed: Option<bool>,
     pub items: Vec<T>,
 }
 
@@ -1329,6 +1341,12 @@ pub struct ListGroup<T> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub meta: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub collapsible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub collapsed: Option<bool>,
     pub items: Vec<T>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

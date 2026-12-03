@@ -85,6 +85,11 @@ export const dataViewsApp: AppDefinition = {
       { key: "1", title: "네모 그림과 초록 점이 있는 항목", image: { permission: "media", path: "shapes.png" }, dot: "positive" },
       { key: "2", title: "아이콘과 빨간 점이 있는 항목", icon: "crop", dot: "negative" },
     ] } },
+    { label: "세 줄과 묶음", child: { type: "list", grouped: true, image_shape: "circle", selected: { state: "choice" }, on_select: { set_state: "choice" }, items: [
+      { title: "펼친 묶음", collapsible: true, items: [{ key: "rail-1", title: `긴 제목 ${longTitle}`, subtitle: `긴 부제 ${longTitle}`, image: { permission: "media", path: "shapes.png" }, dot: "positive", lead_badges: [{ text: "번호" }, { text: "진행" }], chips: [{ text: "첫 번째 칩" }, { text: "두 번째 칩" }, { text: "세 번째 칩" }, { text: "네 번째 칩" }, { text: "다섯 번째 칩" }, { text: "여섯 번째 칩" }] }] },
+      { title: "접힌 묶음", collapsible: true, collapsed: true, items: [{ key: "rail-2", title: "숨긴 항목" }] },
+    ] } },
+    { label: "그림 띠", child: { type: "list", layout: "strip", items: grid } },
     { label: "빈 아이콘", child: { type: "list", layout: "icons", items: [] } },
     { label: "잘못된 행 시험", child: { type: "table", rows: [{ key: "good", label: "정상 행" }, { label: "빠진 행" }], columns: [{ field: "label", label: "이름" }] } },
   ] },

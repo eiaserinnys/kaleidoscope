@@ -382,7 +382,9 @@ pub const CONTRACT_VERSION: u32 = 51;
 /// - 69판: refresh 동작의 `wait`(거짓이면 받기를 시작만 하고 기다리지 않음).
 /// - 70판: 목록 줄 보기(`rows`)의 상태 점과 항목 `dot`의 점 색(의미 색 문자열).
 /// - 71판: `request` 원천의 `optional`(값이 없어도 그 원천을 읽는 식이 기다리거나 실패하지 않음).
-pub const BLOCK_SET_VERSION: u32 = OPTIONAL_SOURCE_BLOCK_SET_VERSION;
+pub const BLOCK_SET_VERSION: u32 = LIST_RAIL_BLOCK_SET_VERSION;
+
+pub const LIST_RAIL_BLOCK_SET_VERSION: u32 = 72;
 /// `request` 원천의 `optional`을 처음 지원하는 블록 세트 판.
 pub const OPTIONAL_SOURCE_BLOCK_SET_VERSION: u32 = 71;
 /// 목록 줄 보기의 상태 점과 점 색(`ListItem.dot`의 의미 색)을 처음 지원하는 블록 세트 판.
@@ -4385,6 +4387,19 @@ fn tree_items_have_subtitle(value: &serde_json::Value) -> bool {
     serde_json::from_value::<Vec<data::TreeItem>>(value.clone()).is_ok_and(|items| any(&items))
 }
 
+fn list_items_need_rail_set(value: &serde_json::Value) -> bool {
+    fn needs(value: &serde_json::Value) -> bool {
+        if let Some(items) = value.as_array() { return items.iter().any(needs); }
+        let Some(object) = value.as_object() else { return false; };
+        if object.contains_key("lead_badges") || object.contains_key("chips") { return true; }
+        if object.contains_key("items") {
+            return object.contains_key("collapsible") || object.contains_key("collapsed") || needs(&object["items"]);
+        }
+        false
+    }
+    needs(value)
+}
+
 /// 리터럴로 적은 목록 항목에 새 판이 필요한 점이 하나라도 있는지.
 /// 의미 색 점은 어느 배치에서든, 켠 점(`true`)은 줄 보기에서만 새 판이다(아이콘 격자의 켠 점은 옛 판부터 있다).
 fn list_items_need_dot_set(value: &serde_json::Value, rows: bool) -> bool {
@@ -4408,6 +4423,8 @@ impl Block {
     pub fn introduced_in(&self) -> u32 {
         match self {
             Block::Section { on_move: Some(_), .. } => SECTION_MOVE_BLOCK_SET_VERSION,
+            Block::List { layout: ListLayout::Strip, .. } => LIST_RAIL_BLOCK_SET_VERSION,
+            Block::List { items: Binding::Literal(value), .. } if list_items_need_rail_set(value) => LIST_RAIL_BLOCK_SET_VERSION,
             Block::List {
                 items: Binding::Literal(value),
                 layout,
@@ -4706,6 +4723,8 @@ pub enum ListLayout {
     Grid,
     /// 작은 아이콘과 이름의 격자.
     Icons,
+    /// 한 줄로 가로 스크롤하는 그림 띠.
+    Strip,
 }
 
 /// 목록과 데이터 트리에서 줄 앞 그림의 모양.
