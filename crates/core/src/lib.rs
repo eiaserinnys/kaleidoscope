@@ -50,6 +50,7 @@ mod store;
 mod store_update;
 mod storage;
 mod sync_state;
+pub mod tls;
 mod update_changes;
 mod wallpaper;
 pub use update_changes::update_changes;
@@ -390,6 +391,7 @@ impl Core {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
     pub fn open(config: CoreConfig, host: Arc<dyn Host>) -> Result<Core, CoreError> {
+        tls::install_crypto_provider();
         let registry = Arc::new(HttpRegistryClient::new());
         Self::open_with_client(config, host, registry)
     }
