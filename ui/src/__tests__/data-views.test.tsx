@@ -1464,7 +1464,7 @@ function observeFeedResize() {
     constructor(private callback: ResizeObserverCallback) {}
     observe(target: HTMLElement) {
       if (target.classList.contains("ks-feed")) {
-        callbacks.push(() => this.callback([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver));
+        callbacks.push(() => this.callback([{ target } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver));
       }
     }
     unobserve() {}
