@@ -1458,6 +1458,48 @@ it("사용자가 위로 스크롤한 피드는 새 항목이 와도 따라가지
   expect(feed.scrollTop).toBe(100);
 });
 
+function observeFeedResize() {
+  const callbacks: Array<() => void> = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: HTMLElement) {
+      if (target.classList.contains("ks-feed")) {
+        callbacks.push(() => this.callback([{ target } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver));
+      }
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  return () => callbacks.forEach((callback) => callback());
+}
+
+it("바닥에 있는 피드는 칸 높이가 줄어도 바닥을 따라간다", async () => {
+  const resize = observeFeedResize();
+  try {
+    const { feed } = await followFeed([{ key: "k0", body: "첫째" }, { key: "k1", body: "둘째" }, { key: "k2", body: "셋째" }]);
+    let height = 480;
+    Object.defineProperty(feed, "clientHeight", { configurable: true, get: () => height });
+    await act(async () => { feed.scrollTop = 420; fireEvent.scroll(feed); });
+    height = 240;
+    act(() => resize());
+    expect(feed.scrollTop).toBe(900);
+  } finally { cleanup(); vi.unstubAllGlobals(); }
+});
+
+it("위로 올려 둔 피드는 칸 높이가 줄어도 자리를 지킨다", async () => {
+  const resize = observeFeedResize();
+  try {
+    const { feed } = await followFeed([{ key: "k0", body: "첫째" }, { key: "k1", body: "둘째" }, { key: "k2", body: "셋째" }]);
+    let height = 480;
+    Object.defineProperty(feed, "clientHeight", { configurable: true, get: () => height });
+    await act(async () => { feed.scrollTop = 420; fireEvent.scroll(feed); });
+    await act(async () => { feed.scrollTop = 100; fireEvent.scroll(feed); });
+    height = 240;
+    act(() => resize());
+    expect(feed.scrollTop).toBe(100);
+  } finally { cleanup(); vi.unstubAllGlobals(); }
+});
+
 it("이미지가 아닌 피드 첨부는 파일 칩으로 보이고 누르면 범용 뷰어를 연다", async () => {
   setup({ type: "feed", entries: [{ key: "a", body: "본문", media: [{ image: { asset: "doc" }, alt: "회의록.pdf" }] }] } as unknown as Block,
     {}, 4, { doc: "data:application/pdf;base64,JVBERi0=" });
