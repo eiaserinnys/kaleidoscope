@@ -1,9 +1,17 @@
 import type { AppDefinition, Block } from "../src/contract/contract";
+import type { JsonValue } from "../src/contract/serde_json/JsonValue";
 
 const entries = Array.from({ length: 35 }, (_, index) => ({ key: String(index), name: "기록", body: `내용 ${index + 1}` }));
 const items = Array.from({ length: 1000 }, (_, index) => ({ key: String(index), title: `항목 ${index + 1}`, url: `https://example.com/${index + 1}` }));
 const longTitle = "창 폭을 넘도록 아주 긴 제목 ".repeat(30);
 const grid = Array.from({ length: 24 }, (_, index) => ({ key: String(index), title: `그림 ${index + 1}`, image: { permission: "media", path: index % 2 ? "shapes.png" : "landscape.png" } }));
+const evidence: JsonValue[] = [
+  ...grid.slice(0, 3),
+  { key: "video", title: "영상", image: { permission: "media", path: "poster.jpg" }, preview: { permission: "media", path: "clip.mp4" }, image_icon: "play", image_badge: "0:12" },
+  { key: "link", title: "아주 긴 외부 링크 제목을 말줄임으로 보여 주는 견본입니다", link: "https://example.com/" },
+  { key: "file", title: "파일", icon: "file" },
+  { key: "missing", title: "포스터 없는 영상", image: { permission: "media", path: "missing-poster.jpg" }, preview: { permission: "media", path: "clip.mp4" }, image_icon: "play" },
+];
 const iconNames = ["계산기 플러스", "날씨 보드", "해커뉴스 읽기", "시세와 환율", "2026 마일스톤", "EB 치트 커맨더", "JIZURA", "주사위 쟁반", "바둑판", "끝말잇기", "뽀모도로", "로그 보기"];
 const icons = iconNames.map((title, index) => ({ key: String(index), title, image: { permission: "media", path: `tile-${index % 4}.svg` }, url: `https://example.com/${index}` }));
 const rows = Array.from({ length: 70 }, (_, index) => ({ key: String(index), name: `행 ${index + 1}`, status: "길게 표시되는 진행 상태 배지", a: index, b: index + 1, c: index + 2, d: index + 3, e: index + 4 }));
@@ -16,10 +24,10 @@ const largeRows = Array.from({ length: 200 }, (_, index) => ({ key: `group-${ind
 export const dataViewsApp: AppDefinition = {
   id: "data-views-test",
   name: "보기 시험",
-  requires: { blocks: 30, modules: { files: 1, connection: 1 } },
+  requires: { blocks: 73, modules: { files: 1, connection: 1 } },
   permissions: [{ id: "media", module: "files", access: "read", label: "그림" }, { id: "sample", module: "connection", access: "read", connection: "sample", label: "예제" }],
   sources: { sample: { kind: "request", permission: "sample", path: "/sample" } },
-  state: { tab: new URLSearchParams(window.location.search).has("grid-error") ? 13 : new URLSearchParams(window.location.search).has("grid-loading") ? 12 : 0, choice: null, feed: entries, cards_open: false, delete_rows: items.slice(0, 8), schedule_columns: scheduleColumns, schedule_rows: scheduleRows, schedule_choice: null, large_columns: largeColumns, large_rows: largeRows },
+  state: { tab: new URLSearchParams(window.location.search).has("grid-error") ? 13 : new URLSearchParams(window.location.search).has("grid-loading") ? 12 : 0, choice: null, feed: entries, cards_open: false, strip_open: true, delete_rows: items.slice(0, 8), schedule_columns: scheduleColumns, schedule_rows: scheduleRows, schedule_choice: null, large_columns: largeColumns, large_rows: largeRows },
   ui: { type: "tabs", selected: { state: "tab" }, on_change: { set_state: "tab" }, tabs: [
     { label: "긴 목록", child: { type: "list", items, selected: { state: "choice" }, on_select: { set_state: "choice" }, item_menu: [{ label: "주소 복사", on_select: { copy_text: { item: "url" } } }, { label: "지우기", danger: true, confirm: { title: "지울까요?", body: { item: "title" }, ok: "지우기" }, on_select: { copy_text: { item: "url" } } }] } },
     { label: "격자 시험", child: { type: "list", layout: "grid", items: grid, selected: { state: "choice" }, on_select: { set_state: "choice" } } },
@@ -89,7 +97,20 @@ export const dataViewsApp: AppDefinition = {
       { title: "펼친 묶음", collapsible: true, items: [{ key: "rail-1", title: `긴 제목 ${longTitle}`, subtitle: `긴 부제 ${longTitle}`, image: { permission: "media", path: "shapes.png" }, dot: "positive", lead_badges: [{ text: "번호" }, { text: "진행" }], chips: [{ text: "첫 번째 칩" }, { text: "두 번째 칩" }, { text: "세 번째 칩" }, { text: "네 번째 칩" }, { text: "다섯 번째 칩" }, { text: "여섯 번째 칩" }] }] },
       { title: "접힌 묶음", collapsible: true, collapsed: true, items: [{ key: "rail-2", title: "숨긴 항목" }] },
     ] } },
-    { label: "그림 띠", child: { type: "list", layout: "strip", items: grid } },
+    { label: "그림 띠", child: { type: "stack", direction: "column", children: [
+      { type: "stack", direction: "row", align: "center", fill: 5, children: [
+        { type: "text", value: "증거 6건" },
+        { type: "when", value: { expr: "$not($state.strip_open)" }, child: { type: "list", layout: "pile", items: evidence } },
+        { type: "text", icon: "image", style: "meta", value: "3" },
+        { type: "text", icon: "video", style: "meta", value: "2" },
+        { type: "text", icon: "link", style: "meta", value: "2" },
+        { type: "text", value: "" },
+        { type: "when", value: { state: "strip_open" }, child: { type: "button", label: "접기", variant: "chip", on_click: [{ set_state: "strip_open", value: false }] } },
+        { type: "when", value: { expr: "$not($state.strip_open)" }, child: { type: "button", label: "펼치기", variant: "chip", on_click: [{ set_state: "strip_open", value: true }] } },
+      ] },
+      { type: "when", value: { state: "strip_open" }, child: { type: "list", layout: "strip", size: "small", items: evidence } },
+      { type: "list", layout: "strip", items: grid },
+    ] } },
     { label: "빈 아이콘", child: { type: "list", layout: "icons", items: [] } },
     { label: "잘못된 행 시험", child: { type: "table", rows: [{ key: "good", label: "정상 행" }, { label: "빠진 행" }], columns: [{ field: "label", label: "이름" }] } },
   ] },

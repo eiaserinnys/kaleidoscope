@@ -564,7 +564,7 @@ on_edit_cancel?: Actions,
  * (66판) 구역을 끌어 놓으면 실행한다. `$event`는 {key, target, position}이고 position은 before 또는 after다.
  * `$item`은 놓은 자리의 반복 항목이다.
  */
-on_move?: Actions, child: Block, } | { "type": "list", items: Binding, layout?: ListLayout, 
+on_move?: Actions, child: Block, } | { "type": "list", items: Binding, layout?: ListLayout, size?: ListSize, 
 /**
  * 격자 칸의 최소 폭. 생략하면 medium이다.
  */
@@ -599,7 +599,7 @@ copy?: boolean,
 /**
  * (블록 세트 10판) 대댓글과 긴 항목의 접기·펴기를 켠다.
  */
-collapsible?: boolean, selected?: StateRef, on_select?: Actions, item_menu?: Array<ItemMenuEntry>, } | { "type": "text", on_click?: Actions, on_double_click?: Actions, value: Binding, format?: DisplayTextFormat, style?: TextStyle, } | { "type": "input", 
+collapsible?: boolean, selected?: StateRef, on_select?: Actions, item_menu?: Array<ItemMenuEntry>, } | { "type": "text", icon?: string, on_click?: Actions, on_double_click?: Actions, value: Binding, format?: DisplayTextFormat, style?: TextStyle, } | { "type": "input", 
 /**
  * (33판) 입력하면서 거를 문자열 선택지 바인딩.
  */
@@ -1332,16 +1332,20 @@ color?: string, badges?: Array<Badge>, lead_badges?: Array<Badge>, chips?: Array
 /**
  * 줄 보기에서는 앞의 작은 그림, 격자 보기에서는 칸의 그림.
  */
-image?: MediaRef, 
+image?: MediaRef, preview?: MediaRef, image_icon?: string, image_badge?: string, link?: string, shape?: ListItemShape, 
 /**
  * 상태 점. `icons`에서는 아이콘 오른쪽 위에, `rows`에서는 줄 앞 그림의 오른쪽 아래(그림이 없으면 제목 뒤)에 그린다.
  * `true`는 주의(빨간) 점이고 tone 문자열은 그 의미 색이다. `grid`는 점을 그리지 않는다.
  */
 dot?: ListDot, };
 
-export type ListLayout = "rows" | "grid" | "icons" | "strip";
+export type ListItemShape = "chip";
+
+export type ListLayout = "rows" | "grid" | "icons" | "strip" | "pile";
 
 export type ListSelection = "single" | "multiple";
+
+export type ListSize = "small";
 
 /**
  * `map` 블록의 지점 하나.

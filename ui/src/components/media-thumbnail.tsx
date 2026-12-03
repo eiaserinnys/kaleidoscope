@@ -11,11 +11,12 @@ export function isMedia(value: unknown): value is MediaRef {
 export function cropStyle(crop: Crop | undefined) {
   return crop && crop.w > 0 && crop.h > 0 ? { width: `${100 / crop.w}%`, height: `${100 / crop.h}%`, left: `${-100 * crop.x / crop.w}%`, top: `${-100 * crop.y / crop.h}%` } : undefined;
 }
-export function MediaThumbnail({ media, className = "", icon = false, fallback }: { media: MediaRef | null; className?: string; icon?: boolean; fallback?: React.ReactNode }) {
+export function MediaThumbnail({ media, className = "", icon = false, fallback, onFailure }: { media: MediaRef | null; className?: string; icon?: boolean; fallback?: React.ReactNode; onFailure?: () => void }) {
   const ref = useRef<HTMLSpanElement>(null);
   const assetLike = !!media && ("asset" in media || "app_icon" in media);
   const [measured, setMeasured] = useState({ size: 0, assetLike });
   const result = useMedia(media, measured.assetLike === assetLike ? measured.size / (globalThis.devicePixelRatio || 1) : 0, { showSmaller: true });
+  useEffect(() => { if (result.status === "failed") onFailure?.(); }, [result.status, onFailure]);
   // 앱 아이콘을 그릴 수 없으면 넘겨받은 그림을 그대로 돌려준다. 실패 표시 span을 감싸면
   // 아이콘을 선언하지 않은 칸과 바탕과 크기가 달라진다.
   const showsFallback = !!media && result.status === "failed" && "app_icon" in media && fallback !== undefined;
@@ -48,5 +49,5 @@ export function MediaThumbnail({ media, className = "", icon = false, fallback }
   }, [icon, url, media, assetLike]);
   const style = cropStyle(media && "crop" in media ? media.crop : undefined);
   if (showsFallback) return <>{fallback}</>;
-  return <span ref={ref} style={icon && image ? { color: "inherit" } : undefined} className={`ks-media-thumbnail${assetLike ? " is-asset" : ""}${image ? " is-icon-image" : ""}${media ? ` is-${result.status}` : ""} ${className}`} title={result.status === "failed" ? `${result.error.message} ${result.error.id ?? ""}` : undefined}>{!media ? <DataIcon name="image" size="empty" /> : result.status === "loading" ? icon ? <i aria-hidden="true" className="ks-icon-skeleton-icon" style={{ width: ICON_SIZE.tile, height: ICON_SIZE.tile }} /> : null : result.status === "failed" ? <ImageOff size="empty" /> : image ? <IconImage image={image} size="tile" /> : <img alt="" src={result.url} style={style} draggable={false} />}</span>;
+  return <span ref={ref} style={icon && image ? { color: "inherit" } : undefined} className={`ks-media-thumbnail${assetLike ? " is-asset" : ""}${image ? " is-icon-image" : ""}${media ? ` is-${result.status}` : ""} ${className}`} title={result.status === "failed" ? `${result.error.message} ${result.error.id ?? ""}` : undefined}>{!media ? <DataIcon name="image" size="empty" /> : result.status === "loading" ? icon ? <i aria-hidden="true" className="ks-icon-skeleton-icon" style={{ width: ICON_SIZE.tile, height: ICON_SIZE.tile }} /> : null : result.status === "failed" ? <ImageOff size="empty" /> : image ? <IconImage image={image} size="tile" /> : <img alt="" src={result.url} style={style} draggable={false} onError={onFailure} />}</span>;
 }

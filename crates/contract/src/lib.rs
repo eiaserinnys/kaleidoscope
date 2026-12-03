@@ -382,7 +382,10 @@ pub const CONTRACT_VERSION: u32 = 51;
 /// - 69판: refresh 동작의 `wait`(거짓이면 받기를 시작만 하고 기다리지 않음).
 /// - 70판: 목록 줄 보기(`rows`)의 상태 점과 항목 `dot`의 점 색(의미 색 문자열).
 /// - 71판: `request` 원천의 `optional`(값이 없어도 그 원천을 읽는 식이 기다리거나 실패하지 않음).
-pub const BLOCK_SET_VERSION: u32 = LIST_RAIL_BLOCK_SET_VERSION;
+/// - 72판: 목록 그림 띠와 배지 줄, 접힘 묶음.
+/// - 73판: 작은 그림 띠, 미리보기와 칩, 겹친 그림과 글 아이콘.
+pub const BLOCK_SET_VERSION: u32 = LIST_STRIP_MEDIA_BLOCK_SET_VERSION;
+pub const LIST_STRIP_MEDIA_BLOCK_SET_VERSION: u32 = 73;
 
 pub const LIST_RAIL_BLOCK_SET_VERSION: u32 = 72;
 /// `request` 원천의 `optional`을 처음 지원하는 블록 세트 판.
@@ -2380,6 +2383,9 @@ pub enum Block {
         #[serde(default)]
         #[ts(optional, as = "Option<ListLayout>")]
         layout: ListLayout,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        size: Option<ListSize>,
         /// 격자 칸의 최소 폭. 생략하면 medium이다.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -2505,6 +2511,9 @@ pub enum Block {
     /// (4판) 글. 값이 문자열이 아니면 JSON으로 보인다. `format`이 `markdown`이면 마크다운으로 그린다(HTML은
     /// 그리지 않는다). 글을 고르고 복사할 수 있다. 넘치면 그 칸 안에서 스크롤한다.
     Text {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        icon: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         on_click: Option<Actions>,
@@ -3244,6 +3253,8 @@ enum RawBlock {
         #[serde(default)]
         layout: ListLayout,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<ListSize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         item_width: Option<RepeatGridItemWidth>,
         #[serde(default, skip_serializing_if = "is_default_image_shape")]
         image_shape: Option<ImageShape>,
@@ -3331,6 +3342,8 @@ enum RawBlock {
     /// (4판) 글. 값이 문자열이 아니면 JSON으로 보인다. `format`이 `markdown`이면 마크다운으로 그린다(HTML은
     /// 그리지 않는다). 글을 고르고 복사할 수 있다. 넘치면 그 칸 안에서 스크롤한다.
     Text {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on_click: Option<Actions>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3977,6 +3990,7 @@ impl From<RawBlock> for Block {
             RawBlock::List {
                 items,
                 layout,
+                size,
                 item_width,
                 image_shape,
                 grouped,
@@ -3993,6 +4007,7 @@ impl From<RawBlock> for Block {
             } => Block::List {
                 items,
                 layout,
+                size,
                 item_width,
                 image_shape,
                 grouped,
@@ -4051,12 +4066,14 @@ impl From<RawBlock> for Block {
                 item_menu,
             },
             RawBlock::Text {
+                icon,
                 on_click,
                 on_double_click,
                 value,
                 format,
                 style,
             } => Block::Text {
+                icon,
                 on_click,
                 on_double_click,
                 value,
@@ -4387,6 +4404,13 @@ fn tree_items_have_subtitle(value: &serde_json::Value) -> bool {
     serde_json::from_value::<Vec<data::TreeItem>>(value.clone()).is_ok_and(|items| any(&items))
 }
 
+fn list_items_need_strip_media_set(value: &serde_json::Value) -> bool {
+    if let Some(items) = value.as_array() { return items.iter().any(list_items_need_strip_media_set); }
+    let Some(object) = value.as_object() else { return false; };
+    ["preview", "image_icon", "image_badge", "link", "shape"].iter().any(|key| object.contains_key(*key))
+        || object.get("items").is_some_and(list_items_need_strip_media_set)
+}
+
 fn list_items_need_rail_set(value: &serde_json::Value) -> bool {
     fn needs(value: &serde_json::Value) -> bool {
         if let Some(items) = value.as_array() { return items.iter().any(needs); }
@@ -4423,6 +4447,10 @@ impl Block {
     pub fn introduced_in(&self) -> u32 {
         match self {
             Block::Section { on_move: Some(_), .. } => SECTION_MOVE_BLOCK_SET_VERSION,
+            Block::Text { icon: Some(_), .. }
+            | Block::List { layout: ListLayout::Pile, .. }
+            | Block::List { size: Some(_), .. } => LIST_STRIP_MEDIA_BLOCK_SET_VERSION,
+            Block::List { items: Binding::Literal(value), .. } if list_items_need_strip_media_set(value) => LIST_STRIP_MEDIA_BLOCK_SET_VERSION,
             Block::List { layout: ListLayout::Strip, .. } => LIST_RAIL_BLOCK_SET_VERSION,
             Block::List { items: Binding::Literal(value), .. } if list_items_need_rail_set(value) => LIST_RAIL_BLOCK_SET_VERSION,
             Block::List {
@@ -4725,7 +4753,13 @@ pub enum ListLayout {
     Icons,
     /// 한 줄로 가로 스크롤하는 그림 띠.
     Strip,
+    Pile,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "contract.ts")]
+pub enum ListSize { Small }
 
 /// 목록과 데이터 트리에서 줄 앞 그림의 모양.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS, JsonSchema)]

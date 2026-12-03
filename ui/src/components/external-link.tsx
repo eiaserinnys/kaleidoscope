@@ -8,13 +8,17 @@ function externalUrl(href: string | undefined): URL | null {
   try { const url = new URL(href); return url.protocol === "http:" || url.protocol === "https:" ? url : null; } catch { return null; }
 }
 
+export function openExternalLink(href: string | undefined, data: ReturnType<typeof useOptionalWindowData>) {
+  const url = externalUrl(href);
+  if (!url) return;
+  if (data) void data.store.call({ op: "external.open", window_id: data.windowId, url: url.href }).catch((error: unknown) => data.setNotice(toCoreError(error)));
+  else globalThis.window.open(url.href, "_blank", "noopener,noreferrer");
+}
+
 /** 바깥 주소를 여는 링크. 마크다운 본문과 알림 글처럼 주소를 그대로 보여 주는 자리가 함께 쓴다. */
 export function ExternalLink({ href, children }: { href?: string; children: ReactNode }) {
   const data = useOptionalWindowData();
-  const openLink = (url: URL) => {
-    if (data) void data.store.call({ op: "external.open", window_id: data.windowId, url: url.href }).catch((error: unknown) => data.setNotice(toCoreError(error)));
-    else globalThis.window.open(url.href, "_blank", "noopener,noreferrer");
-  };
+  const openLink = (url: URL) => openExternalLink(url.href, data);
   return <a href={href} onContextMenu={(event) => {
     const url = externalUrl(href);
     openContextMenu(event, [
