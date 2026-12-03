@@ -37,6 +37,7 @@ function ListDotMark({ tone }: { tone: MetricTone }) {
   return <i className={`ks-list-dot tone-${tone}`} aria-hidden="true" />;
 }
 const validItem = (v: unknown): v is ListItem => isRecord(v) && typeof v.key === "string" && typeof v.title === "string";
+const isStripChip = (item: ListItem) => item.shape === "chip" || !isMedia(item.image);
 type Row = { kind: "heading"; title: string; meta?: string; groupKey: string; collapsible: boolean; collapsed: boolean } | { kind: "status"; group: ListGroup<ListItem> } | { kind: "items"; items: ListItem[]; start: number };
 type ListHandlers = {
   focus: (index: number) => void;
@@ -188,12 +189,15 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
       if (block.grouped) result.push({ kind: "heading", title: group.title, meta: group.meta, groupKey: groupKey(group, groupIndex), collapsible: Boolean(group.collapsible), collapsed });
       if (collapsed) continue;
       if (block.grouped && group.status) result.push({ kind: "status", group });
-      const step = activeColumns;
-      for (let i = 0; i < group.items.length; i += step) result.push({ kind: "items", items: group.items.slice(i, i + step), start: start + i });
+      for (let i = 0; i < group.items.length;) {
+        const step = small && isStripChip(group.items[i]) && group.items[i + 1] && isStripChip(group.items[i + 1]) ? 2 : activeColumns;
+        result.push({ kind: "items", items: group.items.slice(i, i + step), start: start + i });
+        i += step;
+      }
       start += group.items.length;
     }
     return result;
-  }, [grouped, hasItems, block.grouped, activeColumns, collapsedGroups, selected]);
+  }, [grouped, hasItems, block.grouped, activeColumns, collapsedGroups, selected, small]);
   const rowKeys = useMemo(() => rows.map((row) => row.kind === "items" ? row.items.map((item) => item.key) : []), [rows]);
   // 가상 목록이 줄 높이를 기억할 때 쓰는 줄 정체성. 항목 줄은 자리와 담긴 항목으로, 머리 줄과
   // 상태 줄은 종류와 글까지 넣어 구분한다. 머리 줄과 상태 줄의 키가 비어 있으면 장면이
@@ -258,7 +262,7 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   const anchorKey = multiple ? current : selected;
   const anchorIndex = items.findIndex((item) => item.key === anchorKey);
   resizeAnchor.current = anchorIndex < 0 ? null : rowOf(anchorIndex);
-  const roving = useRoving(items, multiple ? current : selected, scroll, virtual, rowOf, multiple, !multiple || currentValue.status !== "loading");
+  const roving = useRoving(items, multiple ? current : selected, scroll, virtual, rowOf, multiple, !multiple || currentValue.status !== "loading", small);
   // 앱이 현재 칸을 바꾸면(탐색기에서 파일 열기처럼 이 목록의 입력이 아닌 것) 그 칸이 보이게 하고 키보드 기준을 옮긴다.
   const revealed = useRef<string | null>(null);
   useEffect(() => {
@@ -382,7 +386,7 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
       const rowStyle = entry.kind === "items" && icons
         ? { gridTemplateColumns: `repeat(${activeColumns}, minmax(0, 1fr))` } as React.CSSProperties
         : undefined;
-      return <div className={entry.kind === "status" ? "ks-load-more ks-list-group-row" : entry.kind === "items" ? grid ? "ks-list-grid-row" : icons ? "ks-icon-grid ks-list-icon-row" : undefined : undefined} key={entry.kind === "heading" ? `heading:${entry.groupKey}` : row.key} data-index={row.index} data-row-key={entry.kind === "status" ? entry.group.key ?? entry.group.title : undefined} ref={virtual.measureElement} style={strip ? { position: "absolute", top: 0, left: 0, width: small ? "max-content" : "var(--ks-repeat-grid-item-width-small)", transform: `translateX(${row.start}px)` } : { position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start}px)`, ...rowStyle }}>
+      return <div className={entry.kind === "status" ? "ks-load-more ks-list-group-row" : entry.kind === "items" ? grid ? "ks-list-grid-row" : icons ? "ks-icon-grid ks-list-icon-row" : small ? "ks-list-strip-column" : undefined : undefined} key={entry.kind === "heading" ? `heading:${entry.groupKey}` : row.key} data-index={row.index} data-row-key={entry.kind === "status" ? entry.group.key ?? entry.group.title : undefined} ref={virtual.measureElement} style={strip ? { position: "absolute", top: 0, left: 0, width: small ? "max-content" : "var(--ks-repeat-grid-item-width-small)", transform: `translateX(${row.start}px)` } : { position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start}px)`, ...rowStyle }}>
         {entry.kind === "heading" ? heading(entry) : entry.kind === "status" ? (() => {
           const { group } = entry; const status = group.status!;
           const index = block.group_actions?.findIndex((action) => action.key === group.action) ?? -1;

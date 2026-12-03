@@ -1,5 +1,6 @@
 import atexit
 import os
+import re
 import socket
 import subprocess
 import time
@@ -47,6 +48,30 @@ def scenario(probe):
         assert video.locator(".ks-list-image-icon svg").count() == 1
         assert video.get_by_text("0:12").count() == 1
         assert app.get_by_text("증거 6건").count() == 1
+        image = strip(page).get_by_role("option", name="그림 1", exact=True).locator(".ks-media-thumbnail").bounding_box()
+        poster = video.locator(".ks-media-thumbnail").bounding_box()
+        assert abs(image["width"] - 112) <= 1 and abs(image["height"] - 72) <= 1
+        assert abs(poster["width"] - 72) <= 1 and abs(poster["height"] - 72) <= 1
+        head = app.get_by_text("증거 6건", exact=True).bounding_box()
+        assert abs(image["x"] - head["x"]) <= 1, (image, head)
+        bounds = strip(page).bounding_box()
+        assert image["y"] >= bounds["y"] and image["y"] + image["height"] <= bounds["y"] + bounds["height"], (image, bounds)
+        assert strip(page).get_by_role("option", name="그림 1", exact=True).locator(".ks-media-thumbnail").evaluate("el => { const s = getComputedStyle(el); return s.borderTopLeftRadius === s.borderTopRightRadius && s.borderTopLeftRadius === s.borderBottomLeftRadius && s.borderTopLeftRadius === s.borderBottomRightRadius; }")
+        icon = video.locator(".ks-list-image-icon svg").bounding_box()
+        badge = video.locator(".ks-list-image-badge .ks-badge").bounding_box()
+        assert icon["y"] + icon["height"] <= badge["y"], (icon, badge)
+        assert video.locator(".ks-list-image-icon svg").evaluate("el => getComputedStyle(el).fill === getComputedStyle(el).color"), "재생 삼각형 채움"
+        colors = video.evaluate("el => { const a = getComputedStyle(el.querySelector('.ks-list-image-icon svg')); const b = getComputedStyle(el.querySelector('.ks-list-image-badge .ks-badge')); return [a.color, b.color, a.backgroundColor, b.backgroundColor]; }")
+        assert colors[0] == colors[1] == "rgb(255, 255, 255)" and colors[2] == colors[3] and "0.75" in colors[2], colors
+        if ctx["width"] > 900:
+            link = strip(page).get_by_role("option", name="아주 긴 외부 링크 제목을 말줄임으로 보여 주는 견본입니다")
+            file = strip(page).get_by_role("option", name="파일", exact=True)
+            a, b = link.bounding_box(), file.bounding_box()
+            assert abs(a["x"] - b["x"]) <= 1 and abs(a["width"] - b["width"]) <= 1, (a, b)
+            assert abs(b["y"] - (a["y"] + a["height"]) - 8) <= 1
+            assert abs(a["height"] - 32) <= 1 and abs(b["height"] - 32) <= 1
+            assert link.locator(".ks-list-external-icon svg").count() == 1
+            assert file.locator(".ks-list-external-icon").count() == 0
         if ctx["width"] < 500:
             page.wait_for_function("document.querySelector('.ks-list.is-small.fade-end') !== null")
             assert not strip(page).evaluate("el => el.classList.contains('fade-start')")
@@ -59,6 +84,12 @@ def scenario(probe):
         pile.wait_for()
         assert pile.locator(".ks-media-thumbnail").count() == 3
         assert pile.locator("button, a, [tabindex]").count() == 0
+        thumbs = pile.locator(".ks-media-thumbnail")
+        first, second = thumbs.nth(0).bounding_box(), thumbs.nth(1).bounding_box()
+        assert abs(first["width"] - 24) <= 1 and abs(first["height"] - 24) <= 1, first
+        assert abs(first["x"] + first["width"] - second["x"] - 8) <= 1, (first, second)
+        title = app.get_by_text("증거 6건", exact=True).bounding_box()
+        assert abs(first["y"] + first["height"] / 2 - title["y"] - title["height"] / 2) <= 1, (first, title)
         assert page.get_by_role("button", name="펼치기", exact=True).is_visible()
         return app
 
@@ -87,7 +118,7 @@ def scenario(probe):
         app = failed_image(page, ctx)
         title = page.get_by_role("option", name="아주 긴 외부 링크 제목을 말줄임으로 보여 주는 견본입니다")
         title.scroll_into_view_if_needed()
-        assert title.locator(".ks-list-strip-chip > span").evaluate("el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'")
+        assert title.locator(".ks-list-strip-chip > span:not(.ks-list-external-icon)").evaluate("el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'")
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
         assert strip(page).evaluate("el => el.scrollWidth > el.clientWidth")
         return app
@@ -140,8 +171,115 @@ def scenario(probe):
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
         return app
 
-    probe.state("expanded", expanded, widths=[1440, 390], themes=["dark"])
-    probe.state("folded", folded, widths=[390], themes=["dark"])
+    def hover_chip(page, ctx):
+        app = expanded(page, ctx)
+        item = strip(page).get_by_role("option", name="파일", exact=True)
+        item.scroll_into_view_if_needed()
+        normal = item.evaluate("el => getComputedStyle(el).backgroundColor")
+        item.hover()
+        assert item.evaluate("el => getComputedStyle(el).backgroundColor") != normal
+        assert item.evaluate("el => parseFloat(getComputedStyle(el).borderRadius) >= el.offsetHeight / 2")
+        return app
+
+    def hover_thumb(page, ctx):
+        app = expanded(page, ctx)
+        item = strip(page).get_by_role("option", name="그림 2", exact=True)
+        item.hover()
+        assert item.evaluate("el => getComputedStyle(el, '::after').content") != "none"
+        box, image = item.bounding_box(), item.locator(".ks-media-thumbnail").bounding_box()
+        assert abs(box["x"] - image["x"]) <= 1 and abs(box["width"] - image["width"]) <= 1
+        return app
+
+    def focus_chip(page, ctx):
+        app = expanded(page, ctx)
+        first = strip(page).get_by_role("option", name="그림 1", exact=True)
+        page.keyboard.press("Tab")
+        first.focus()
+        box, bounds = first.bounding_box(), strip(page).bounding_box()
+        assert first.evaluate("el => getComputedStyle(el).outlineOffset") == "-2px", first.evaluate("el => getComputedStyle(el).outlineOffset")
+        assert box["x"] >= bounds["x"] and box["y"] >= bounds["y"] and box["y"] + box["height"] <= bounds["y"] + bounds["height"], (box, bounds)
+        video = strip(page).get_by_role("option", name="영상", exact=True)
+        video.focus()
+        page.keyboard.press("ArrowRight")
+        link = strip(page).get_by_role("option", name="아주 긴 외부 링크 제목을 말줄임으로 보여 주는 견본입니다")
+        assert link.evaluate("el => el === document.activeElement")
+        page.keyboard.press("ArrowDown")
+        file = strip(page).get_by_role("option", name="파일", exact=True)
+        assert file.evaluate("el => el === document.activeElement")
+        assert file.evaluate("el => getComputedStyle(el).outlineOffset") == "-2px"
+        page.keyboard.press("ArrowRight")
+        last = strip(page).get_by_role("option", name="포스터 없는 영상")
+        assert last.evaluate("el => el === document.activeElement")
+        last.scroll_into_view_if_needed()
+        box, bounds = last.bounding_box(), strip(page).bounding_box()
+        assert box["y"] >= bounds["y"] and box["y"] + box["height"] <= bounds["y"] + bounds["height"]
+        assert box["x"] >= bounds["x"] and box["x"] + box["width"] <= bounds["x"] + bounds["width"] + 1
+        return app
+
+    def focus_thumb_end(page, ctx):
+        def append_image(route):
+            response = route.fetch()
+            body = response.text()
+            marker = '  { key: "missing", title: "포스터 없는 영상"'
+            start = body.index(marker)
+            end = body.index("\n];", start)
+            changed = body[:end] + ',\n  { key: "extra-image-1", title: "추가 그림 1", image: { permission: "media", path: "shapes.png" } },\n  { key: "extra-image-2", title: "추가 그림 2", image: { permission: "media", path: "landscape.png" } },\n  { key: "last-image", title: "마지막 그림", image: { permission: "media", path: "shapes.png" } }' + body[end:]
+            route.fulfill(response=response, body=changed)
+        page.route(re.compile(r".*/data-views-app\.ts.*"), append_image)
+        app = expanded(page, ctx)
+        first = strip(page).get_by_role("option", name="그림 1", exact=True)
+        page.keyboard.press("Tab")
+        first.focus()
+        assert first.evaluate("el => el.matches(':focus-visible') && getComputedStyle(el, '::after').borderTopStyle === 'dashed'")
+        page.screenshot(path=str(ctx["out"] / f"focus-thumb-start-{ctx['width']}-{ctx['theme']}.png"))
+        strip(page).evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+        last = strip(page).get_by_role("option", name="마지막 그림", exact=True)
+        last.scroll_into_view_if_needed()
+        last.focus()
+        page.wait_for_function("document.querySelector('.ks-list.is-small.fade-start:not(.fade-end)') !== null")
+        box, bounds = last.bounding_box(), strip(page).bounding_box()
+        assert last.evaluate("el => getComputedStyle(el).outlineOffset") == "-2px"
+        assert last.evaluate("el => el.matches(':focus-visible') && ['Top','Right','Bottom','Left'].every(side => getComputedStyle(el, '::after')['border' + side + 'Style'] === 'dashed')")
+        assert box["x"] >= bounds["x"] and box["x"] + box["width"] <= bounds["x"] + bounds["width"] + 1
+        assert box["y"] >= bounds["y"] and box["y"] + box["height"] <= bounds["y"] + bounds["height"]
+        return app
+
+    def loading(page, ctx):
+        actual = page.context.new_page()
+        expanded(actual, ctx)
+        expected = [strip(actual).get_by_role("option", name=f"그림 {n}").locator(".ks-media-thumbnail").bounding_box() for n in (1, 2, 3)]
+        page.add_init_script("window.dataSampleGate = { wait: () => new Promise(() => {}) };")
+        def rewrite(route):
+            response = route.fetch()
+            body = response.text()
+            changed = re.sub(r'layout:\s*"pile",\s*items:\s*evidence', 'layout: "pile", items: { expr: "$data.sample.items" }', body)
+            changed = re.sub(r'layout:\s*"strip",\s*size:\s*"small",\s*items:\s*evidence', 'layout: "strip", size: "small", items: { expr: "$data.sample.items" }', changed)
+            assert changed != body
+            route.fulfill(response=response, body=changed)
+        page.route(re.compile(r".*/data-views-app\.ts.*"), rewrite)
+        app = visit(page, ctx)
+        skeleton = page.locator(".ks-list-strip-loading .ks-media-thumbnail")
+        skeleton.first.wait_for()
+        for index, reference in enumerate(expected):
+            box = skeleton.nth(index).bounding_box()
+            for key in ("x", "y", "width", "height"):
+                assert abs(box[key] - reference[key]) <= 1, (index, key, box, reference)
+        page.screenshot(path=str(ctx["out"] / f"loading-open-{ctx['width']}-{ctx['theme']}.png"))
+        page.get_by_role("button", name="접기", exact=True).click()
+        pile = page.locator(".ks-list-pile[role=status] .ks-media-thumbnail").first
+        pile.wait_for()
+        assert abs(pile.bounding_box()["width"] - 24) <= 1
+        actual.close()
+        return app
+
+    probe.state("expanded", expanded, widths=[1440, 390], themes=["dark", "light"])
+    probe.state("folded", folded, widths=[390], themes=["dark", "light"])
+    probe.state("folded-wide", folded, widths=[1440], themes=["dark", "light"])
+    probe.state("hover-chip", hover_chip, widths=[1440, 390], themes=["dark", "light"])
+    probe.state("hover-thumb", hover_thumb, widths=[390], themes=["dark", "light"])
+    probe.state("focus-chip", focus_chip, widths=[1440, 390], themes=["dark", "light"])
+    probe.state("focus-thumb-end", focus_thumb_end, widths=[390], themes=["dark", "light"])
+    probe.state("loading", loading, widths=[1440, 390], themes=["dark", "light"])
     probe.state("legacy", visit, widths=[1440, 390], themes=["dark"])
     probe.state("focus-video", video_open, widths=[390], themes=["dark"])
     probe.state("keyboard-escape", keyboard, widths=[390], themes=["dark"])

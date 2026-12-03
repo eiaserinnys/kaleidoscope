@@ -12,9 +12,9 @@ export function StripMedia({ item, small, circle }: { item: ListItem; small: boo
   useEffect(() => setFailed(false), [item.image]);
   const chip = item.shape === "chip" || !isMedia(item.image) || failed;
   const icon = item.icon && (ICON_NAMES as readonly string[]).includes(item.icon) ? item.icon : item.link ? "link" : "file";
-  if (chip) return <span className="ks-list-strip-chip"><DataIcon name={icon} size="inline" /><span>{item.title}</span></span>;
+  if (chip) return <span className="ks-list-strip-chip"><DataIcon name={icon} size="inline" /><span>{item.title}</span>{item.link && <span className="ks-list-external-icon"><DataIcon name="external-link" size="inline" /></span>}</span>;
   return <>
-    <span className="ks-list-strip-image">
+    <span className={`ks-list-strip-image${small && !isMedia(item.preview) ? " is-wide" : ""}`}>
       <MediaThumbnail media={item.image!} className={circle ? "is-circle" : ""} onFailure={failure} />
       {item.image_icon && <span className="ks-list-image-icon"><DataIcon name={item.image_icon} size="inline" /></span>}
       {item.image_badge && <span className="ks-list-image-badge"><Badge value={item.image_badge} /></span>}

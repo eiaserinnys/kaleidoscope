@@ -158,7 +158,7 @@ export function useVirtualRows(count: number, estimate: number, supplied?: RefOb
   }, [rowKeys, reset, virtual]);
   return { scroll, virtual, resizeAnchor };
 }
-export function useRoving<T extends { key: string }>(items: T[], selected: unknown, scroll: RefObject<HTMLDivElement | null>, virtual?: Virtualizer<HTMLDivElement, Element>, rowOf?: (index: number) => number, noInitialScroll = false, initialReady = true) {
+export function useRoving<T extends { key: string }>(items: T[], selected: unknown, scroll: RefObject<HTMLDivElement | null>, virtual?: Virtualizer<HTMLDivElement, Element>, rowOf?: (index: number) => number, noInitialScroll = false, initialReady = true, horizontal = false) {
   const [focusKey, setFocusKey] = useState<string | null>(() => items.find((item) => item.key === selected)?.key ?? items[0]?.key ?? null);
   const previousIndex = useRef(0);
   const entryKey = items.some((item) => item.key === focusKey) ? focusKey : focusKey === null
@@ -196,7 +196,9 @@ export function useRoving<T extends { key: string }>(items: T[], selected: unkno
   };
   const keyDown = (event: KeyboardEvent, index: number, select: () => void, columns = 1, selectMoved?: (index: number) => void) => {
     let next = index;
-    if (event.key === "ArrowDown") next += columns;
+    if (horizontal && event.key === "ArrowRight") next++;
+    else if (horizontal && event.key === "ArrowLeft") next--;
+    else if (event.key === "ArrowDown") next += columns;
     else if (event.key === "ArrowUp") next -= columns;
     else if (columns > 1 && event.key === "ArrowRight") next++;
     else if (columns > 1 && event.key === "ArrowLeft") next--;

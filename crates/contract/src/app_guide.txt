@@ -146,4 +146,4 @@ files 4판의 폴더 범위 권한에는 default_folder로 desktop, documents, d
 
 HTML 보기에서 --ks-color-text 글자색 토큰을 쓰는 문서는 기본 color-scheme: light dark를 받습니다. 고정색 문서는 영향을 받지 않으며, 문서가 직접 선언한 color-scheme이 우선합니다. 테마를 지원할 때는 글자와 바탕색을 함께 정하세요.
 
-블록 세트 73판에서 list의 layout이 strip이고 size가 small이면 글 줄 없이 정사각 썸네일을 그립니다. 항목 preview는 크게 볼 원천이고 image는 표시 그림입니다. image_icon은 그림 가운데 아이콘, image_badge는 오른쪽 아래 짧은 배지입니다. link는 http 또는 https 외부 주소입니다. shape가 chip이거나 그림이 없거나 그림을 받지 못하면 icon과 title의 칩으로 보입니다. layout pile은 그림 있는 앞 세 항목을 겹쳐 보이며 조작할 수 없습니다. text.icon은 글 앞에 아이콘을 표시합니다. 이 칸과 pile은 requires.blocks 73 이상이 필요합니다.
+블록 세트 73판에서 list의 layout이 strip이고 size가 small이면 글 줄 없이 썸네일을 그립니다. 항목 preview는 크게 볼 원천이고 image는 표시 그림입니다. 작은 띠에서 preview가 없는 그림은 가로형이고 preview가 있는 그림은 정사각형이며 높이는 같습니다. image_icon은 그림 가운데 아이콘, image_badge는 오른쪽 아래 짧은 배지입니다. link는 http 또는 https 외부 주소입니다. shape가 chip이거나 그림이 없거나 그림을 받지 못하면 icon과 title의 칩으로 보입니다. layout pile은 그림 있는 앞 세 항목을 겹쳐 보이며 조작할 수 없습니다. text.icon은 글 앞에 아이콘을 표시합니다. 이 칸과 pile은 requires.blocks 73 이상이 필요합니다.

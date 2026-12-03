@@ -109,6 +109,7 @@ it("그림 없는 링크는 칩으로 열고 다른 스킴은 무시한다", asy
   const { calls } = setup({ type: "list", layout: "strip", items: [{ key: "a", title: "출처", link: "https://example.com/" }, { key: "b", title: "금지", link: "file:///tmp/a" }] } as unknown as Block, {}, 73);
   const item = await screen.findByRole("option", { name: "출처" });
   expect(item.querySelector(".ks-list-strip-chip svg")).toBeTruthy();
+  expect(item.querySelector(".ks-list-external-icon")).toBeTruthy();
   expect(item.textContent).toContain("출처");
   fireEvent.click(item);
   await waitFor(() => expect(calls).toHaveBeenCalledWith({ op: "external.open", window_id: "viewer-window", url: "https://example.com/" }));
