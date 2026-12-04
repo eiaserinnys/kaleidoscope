@@ -11,6 +11,7 @@ fn feed_line_features_need_set_74() {
         json!({"type":"feed","entries":[{"key":"a","body":"내용","layout":"line"}]}),
         json!({"type":"feed","entries":[{"key":"a","body":"내용","expandable":true}]}),
         json!({"type":"feed","entries":[{"key":"a","body":"내용","selectable":false}]}),
+        json!({"type":"feed","entries":[{"key":"a","body":"내용","preview_lines":3}]}),
         json!({"type":"feed","entries":[{"key":"a","body":"내용","badges":[{"text":"표식","optional":true}]}]}),
         json!({"type":"feed","entries":[{"key":"a","body":"내용","children":[{"key":"b","body":"하위","layout":"line"}]}]}),
         json!({"type":"feed","grouped":true,"entries":[{"title":"묶음","items":[{"key":"a","body":"내용","selectable":false}]}]}),
@@ -26,6 +27,14 @@ fn feed_line_features_need_set_74() {
     let old = json!({"type":"feed","entries":[{"key":"a","body":"내용","badges":["표식", {"text":"다른 표식"}]}]});
     assert_eq!(serde_json::from_value::<Block>(old.clone()).unwrap().introduced_in(), 4);
     assert!(parse_app_definition(&app(old, 4)).is_ok());
+}
+
+#[test]
+fn preview_lines_must_be_between_one_and_three() {
+    for lines in [0, 4] {
+        let ui = json!({"type":"feed","entries":[{"key":"a","body":"내용","preview_lines":lines}]});
+        assert!(parse_app_definition(&app(ui, 74)).is_err(), "{lines}");
+    }
 }
 
 #[test]

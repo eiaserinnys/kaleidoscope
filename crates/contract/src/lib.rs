@@ -4416,7 +4416,7 @@ fn tree_items_have_subtitle(value: &serde_json::Value) -> bool {
 fn feed_entries_need_line_set(value: &serde_json::Value) -> bool {
     if let Some(items) = value.as_array() { return items.iter().any(feed_entries_need_line_set); }
     let Some(object) = value.as_object() else { return false; };
-    ["layout", "expandable", "selectable"].iter().any(|key| object.contains_key(*key))
+    ["layout", "expandable", "preview_lines", "selectable"].iter().any(|key| object.contains_key(*key))
         || object.get("badges").is_some_and(|badges| {
             let has_optional = |badge: &serde_json::Value| badge.get("optional").is_some();
             badges.as_array().map_or_else(|| has_optional(badges), |items| items.iter().any(has_optional))

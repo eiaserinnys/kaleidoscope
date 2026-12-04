@@ -1750,3 +1750,52 @@ it("시간선 피드는 그림 없는 루트 줄에 점을 표시한다", async 
   expect(row.closest(".ks-feed")?.classList.contains("has-timeline")).toBe(true);
   expect(row.querySelector(".ks-feed-dot")).toBeTruthy();
 });
+
+it("미리보기 본문이 넘치지 않으면 서식을 보이고 펼침 동작이 없다", async () => {
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(30);
+  setup({ type: "feed", format: "markdown", entries: [{ key: "a", layout: "line", preview_lines: 3, body: "**짧은 글**" }] } as unknown as Block, {}, 74);
+  const text = await screen.findByText("짧은 글");
+  const row = text.closest("article")!;
+  expect(text.tagName).toBe("STRONG");
+  expect(row.getAttribute("aria-expanded")).toBeNull();
+  expect(row.querySelector(".ks-feed-line-toggle")).toBeNull();
+  fireEvent.click(row);
+  expect(row.getAttribute("aria-expanded")).toBeNull();
+});
+
+it("넘친 미리보기를 펼치고 링크를 눌러도 접지 않는다", async () => {
+  vi.spyOn(window, "open").mockImplementation(() => null);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(120);
+  const { calls } = setup({ type: "feed", format: "markdown", entries: [{ key: "a", layout: "line", preview_lines: 2, body: "**긴 글** [링크](https://example.com)" }] } as unknown as Block, {}, 74);
+  const row = (await screen.findByText("긴 글")).closest("article")!;
+  await waitFor(() => expect(row.getAttribute("aria-expanded")).toBe("false"));
+  expect(row.querySelector(".ks-feed-line-toggle .lucide-chevron-down")).toBeTruthy();
+  fireEvent.click(row);
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(within(row).getByText("링크"));
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  await waitFor(() => expect(calls.mock.calls.some(([request]) => request.op === "external.open")).toBe(true));
+});
+
+it("고를 수 있는 상위 한 줄은 자식을 접지 않고 선택만 한다", async () => {
+  const { calls } = setup({ type: "feed", on_select: { set_state: "choice" }, entries: [{ key: "p", layout: "line", body: "상위", children: [{ key: "c", body: "하위" }] }] } as unknown as Block, { choice: "" }, 74);
+  const row = (await screen.findByText("상위")).closest("article")!;
+  expect(row.getAttribute("aria-expanded")).toBeNull();
+  expect(row.querySelector(".ks-feed-line-toggle")).toBeNull();
+  fireEvent.click(row);
+  expect(screen.getByText("하위")).toBeTruthy();
+  await waitFor(() => expect(calls.mock.calls.filter(([request]) => request.op === "data.act")).toHaveLength(1));
+});
+
+it("마크다운 한 줄 미리보기는 기호 없이 글만 보인다", async () => {
+  setup({ type: "feed", format: "markdown", entries: [{ key: "a", layout: "line", body: "# **굵게** [링크](https://example.com) `코드`" }] } as unknown as Block, {}, 74);
+  const row = (await screen.findByText(/굵게/)).closest("article")!;
+  expect(row.querySelector(".ks-feed-line-body")?.textContent).toBe("굵게 링크 코드");
+});
+
+it("접는 한 줄은 두 번 누름의 글 선택을 막는다", async () => {
+  setup({ type: "feed", entries: [{ key: "p", layout: "line", selectable: false, body: "묶음", children: [{ key: "c", body: "하위" }] }] } as unknown as Block, {}, 74);
+  const row = (await screen.findByText("묶음")).closest("article")!;
+  const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 2 });
+  expect(row.dispatchEvent(event)).toBe(false);
+});

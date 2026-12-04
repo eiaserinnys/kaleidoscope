@@ -1040,7 +1040,7 @@ export type FeedBody = string | Array<string>;
 /**
  * `feed` 항목. 이름(색과 초상)과 본문 줄들. 본문은 줄바꿈을 지키고 글을 고르고 복사할 수 있다.
  */
-export type FeedEntry = { key: string, layout?: FeedLayout, expandable?: boolean, selectable?: boolean, name?: string, 
+export type FeedEntry = { key: string, layout?: FeedLayout, expandable?: boolean, preview_lines?: number, selectable?: boolean, name?: string, 
 /**
  * 이름의 색(`#rrggbb`).
  */

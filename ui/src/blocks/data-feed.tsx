@@ -22,6 +22,7 @@ import { checkAppLink } from "../data/app-link";
 import type { AttachmentPreviewRequest } from "../data/attachments";
 import { AttachmentPreview } from "./attachment-preview";
 import { isRecord } from "../core/value-guards";
+import { plainMarkdown, useFeedPreview } from "./data-feed-preview";
 
 function asFeedEntry(value: unknown): FeedEntry | null {
   if (!isRecord(value) || typeof value.key !== "string" || !(typeof value.body === "string" || (Array.isArray(value.body) && value.body.every((part) => typeof part === "string")))) return null;
@@ -82,15 +83,16 @@ function declaredCollapsed(value: unknown, grouped: boolean): Map<string, boolea
 type Row = { kind: "heading"; title: string; meta?: string; groupKey: string; collapsed: boolean } | { kind: "entry"; item: FlattenedFeedItem; index: number };
 type FeedHandlers = {
   focus: (index: number) => void;
-  keyDown: (event: React.KeyboardEvent<HTMLElement>, index: number, entry: FeedEntry) => void;
+  keyDown: (event: React.KeyboardEvent<HTMLElement>, index: number, entry: FeedEntry, previewOverflow: boolean) => void;
   choose: (entry: FeedEntry) => void;
-  activate: (entry: FeedEntry, hasChildren: boolean) => void;
+  activate: (entry: FeedEntry, hasChildren: boolean, previewOverflow: boolean) => void;
   menu: (event: React.MouseEvent<HTMLElement>, entry: FeedEntry) => void;
   toggle: (key: string) => void;
   copy: (target: string, text: string) => React.ReactNode;
 };
 const FeedRow = memo(function FeedRow({ item, index, count, collapsed, expanded, active, focused, selectable, checkable, copy, columns, format, collapsible, avatar, timeline, handlers }: { item: FlattenedFeedItem; index: number; count: number; collapsed: boolean; expanded: boolean; active: boolean; focused: boolean; selectable: boolean; checkable: boolean; copy: boolean; columns: boolean; format: string | undefined; collapsible: boolean; avatar: boolean; timeline: boolean; feedback: string; handlers: React.RefObject<FeedHandlers> }) {
   const entry = item.entry;
+  const { ref: previewRef, overflow: previewOverflow } = useFeedPreview(entry.layout === "line" ? entry.preview_lines : undefined, JSON.stringify(entry.body), expanded);
   const nameColor = validColor(entry.color) ? entry.color : undefined;
   const data = useWindowData();
   const [preview, setPreview] = useState<AttachmentPreviewRequest | null>(null);
@@ -123,19 +125,20 @@ const FeedRow = memo(function FeedRow({ item, index, count, collapsed, expanded,
   const collapseLabel = folded ? item.replyCount ? `답글 ${item.replyCount}개 펴기` : "본문 펴기" : item.replyCount ? `답글 ${item.replyCount}개 접기` : "접기";
   const rowSelectable = selectable && entry.selectable !== false;
   const line = entry.layout === "line";
-  const lineToggle = line && (item.replyCount > 0 || entry.expandable === true);
-  const rowProps = { "data-ks-comment-key": encodeCommentKey(entry.key), "aria-setsize": count, "aria-posinset": index + 1, "aria-current": active ? "true" as const : undefined, "data-depth": item.displayDepth, style: { "--ks-feed-depth": Math.min(item.displayDepth, 6) } as React.CSSProperties, "data-focus-index": index, tabIndex: focused ? 0 : -1, onFocus: () => handlers.current.focus(index), onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => { if (event.target === event.currentTarget) handlers.current.keyDown(event, index, entry); }, onContextMenu: (event: React.MouseEvent<HTMLElement>) => handlers.current.menu(event, entry) };
+  const lineChildren = line && item.replyCount > 0 && !rowSelectable;
+  const lineToggle = line && !rowSelectable && (lineChildren || (entry.preview_lines ? previewOverflow : entry.expandable === true));
+  const rowProps = { "data-ks-comment-key": encodeCommentKey(entry.key), "aria-setsize": count, "aria-posinset": index + 1, "aria-current": active ? "true" as const : undefined, "data-depth": item.displayDepth, style: { "--ks-feed-depth": Math.min(item.displayDepth, 6) } as React.CSSProperties, "data-focus-index": index, tabIndex: focused ? 0 : -1, onFocus: () => handlers.current.focus(index), onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => { if (event.target === event.currentTarget) handlers.current.keyDown(event, index, entry, previewOverflow); }, onContextMenu: (event: React.MouseEvent<HTMLElement>) => handlers.current.menu(event, entry) };
   const front = isMedia(entry.image) ? <MediaThumbnail media={entry.image} className="ks-feed-avatar" /> : timeline || line ? <span aria-hidden="true" className="ks-feed-avatar ks-feed-dot" /> : avatar ? <span aria-hidden="true" className="ks-feed-avatar is-placeholder" /> : null;
-  if (line) return <article {...rowProps} aria-expanded={lineToggle ? item.replyCount > 0 ? !collapsed : expanded : undefined} className={`ks-feed-entry ks-feed-line-entry${item.displayDepth > 0 ? " ks-feed-entry-nested" : ""}${active ? " is-selected" : ""}${rowSelectable ? " is-selectable" : ""}${entry.tone === "muted" ? " is-muted" : ""}`} onClick={() => handlers.current.activate(entry, item.replyCount > 0)}>
+  if (line) return <article {...rowProps} aria-expanded={lineToggle ? lineChildren ? !collapsed : expanded : undefined} className={`ks-feed-entry ks-feed-line-entry${item.displayDepth > 0 ? " ks-feed-entry-nested" : ""}${active ? " is-selected" : ""}${rowSelectable ? " is-selectable" : ""}${entry.tone === "muted" ? " is-muted" : ""}`} onMouseDown={(event) => { if (lineToggle && event.detail > 1 && !(event.target as Element).closest("a,button,input,textarea,select")) event.preventDefault(); }} onClick={(event) => { if (!(event.target as Element).closest("a,button,input,textarea,select")) handlers.current.activate(entry, lineChildren, previewOverflow); }}>
     <div className="ks-feed-line-container"><div className="ks-feed-line">
       {front}
       {typeof entry.name === "string" && <strong className={`ks-feed-line-name${nameColor ? " has-color" : ""}`} style={nameColor ? { "--ks-feed-name-color": nameColor } as React.CSSProperties : undefined}>{entry.name}</strong>}
       {(entry.badges?.length ?? 0) > 0 && <span className="ks-view-badges">{entry.badges!.map((badge, i) => <span key={i} className={typeof badge === "object" && badge.optional ? "is-optional" : undefined}><Badge value={badge} /></span>)}</span>}
       {meta}
-      {!expanded && <span className={`ks-feed-line-body${item.replyCount > 0 ? " has-toggle" : ""}`}>{bodyParts[0]?.split(/\r?\n/, 1)[0]}</span>}
-      {item.replyCount > 0 && <span className="ks-feed-line-toggle" aria-hidden="true"><DataIcon name={collapsed ? "chevron-down" : "chevron-up"} size="inline" /></span>}
+      {!entry.preview_lines && !expanded && <span className={`ks-feed-line-body${lineChildren ? " has-toggle" : ""}`}>{format === "markdown" ? plainMarkdown(bodyParts[0]?.split(/\r?\n/, 1)[0] ?? "") : bodyParts[0]?.split(/\r?\n/, 1)[0]}</span>}
+      {(lineChildren || (entry.preview_lines && previewOverflow && !rowSelectable)) && <span className="ks-feed-line-toggle" aria-hidden="true"><DataIcon name={(lineChildren ? collapsed : !expanded) ? "chevron-down" : "chevron-up"} size="inline" /></span>}
       {rowSelectable && <span className="ks-feed-line-chevron" aria-hidden="true"><DataIcon name="chevron-right" /></span>}
-    </div>{expanded && <div className="ks-feed-body">{bodyParts.map((part, i) => <div key={i}>{format === "markdown" ? <MarkdownText>{part}</MarkdownText> : part}</div>)}</div>}</div>
+    </div>{(entry.preview_lines || expanded) && <div ref={entry.preview_lines ? previewRef : undefined} className={`ks-feed-body${entry.preview_lines ? ` ks-feed-preview-body${expanded ? " is-expanded" : ""}` : ""}`} style={entry.preview_lines ? { "--ks-preview-lines": entry.preview_lines } as React.CSSProperties : undefined}>{bodyParts.map((part, i) => <div key={i}>{format === "markdown" ? <MarkdownText>{part}</MarkdownText> : part}</div>)}</div>}</div>
   </article>;
   return <><article {...rowProps} className={`ks-feed-entry${item.displayDepth > 0 ? " ks-feed-entry-nested" : ""}${table ? " is-table-row" : ""}${folded ? " is-collapsed" : ""}${active ? " is-selected" : ""}${rowSelectable ? " is-selectable" : ""}`} onClick={() => { if (rowSelectable) handlers.current.choose(entry); }}>
     {front}
@@ -199,12 +202,12 @@ function FeedReady({ block, context, pointer, value, more }: { block: Extract<Bl
         const hidden = collapsedDepths.length > 0;
         if (!hidden) {
           next.push({ kind: "entry", item, index: index++ });
-          if (collapsedKeys.has(item.entry.key)) collapsedDepths.push(item.depth);
+          if (collapsedKeys.has(item.entry.key) && !(item.entry.layout === "line" && block.on_select && item.entry.selectable !== false)) collapsedDepths.push(item.depth);
         }
       }
     });
     return next;
-  }, [value, block.grouped, collapsedGroups, collapsedKeys]);
+  }, [value, block.grouped, block.on_select, collapsedGroups, collapsedKeys]);
   const items = useMemo(() => rows.flatMap((row) => row.kind === "entry" ? [row.item.entry] : []), [rows]);
   // 첨부만 담은 feed(모든 항목의 본문이 비고 media가 하나 이상이며 머리에 보일 것이 없는)인지 자료로 가른다.
   // 화면에 그려진 줄만 보면 긴 feed를 굴리거나 묶음과 답글을 접고 펼 때 이 표지가 뒤집혀 쌓기 안 여백과 누른 머리가 튄다(카드 #1729 6절).
@@ -314,10 +317,11 @@ function FeedReady({ block, context, pointer, value, more }: { block: Extract<Bl
     if (next.has(key)) next.delete(key); else next.add(key);
     return next;
   });
-  const activate = (entry: FeedEntry, hasChildren: boolean) => {
+  const activate = (entry: FeedEntry, hasChildren: boolean, previewOverflow: boolean) => {
     if (globalThis.getSelection()?.toString()) return;
+    if (entry.layout === "line" && block.on_select && entry.selectable !== false) { choose(entry); return; }
     if (entry.layout === "line" && hasChildren) toggleEntry(entry.key);
-    if (entry.layout === "line" && entry.expandable) setExpandedKeys((current) => {
+    if (entry.layout === "line" && (entry.preview_lines ? previewOverflow : entry.expandable)) setExpandedKeys((current) => {
       const next = new Set(current);
       if (next.has(entry.key)) next.delete(entry.key); else next.add(entry.key);
       return next;
@@ -326,11 +330,12 @@ function FeedReady({ block, context, pointer, value, more }: { block: Extract<Bl
   };
   handlers.current = {
     focus: roving.setFocus,
-    keyDown: (event, index, entry) => {
+    keyDown: (event, index, entry, previewOverflow) => {
       const row = rows[rowOf(index)];
-      const hasChildren = row?.kind === "entry" && row.item.replyCount > 0;
-      if (event.key === " " && entry.layout === "line" && (hasChildren || entry.expandable)) { event.preventDefault(); activate(entry, hasChildren); return; }
-      roving.keyDown(event, index, () => activate(entry, hasChildren));
+      const selectable = Boolean(block.on_select) && entry.selectable !== false;
+      const hasChildren = row?.kind === "entry" && row.item.replyCount > 0 && !selectable;
+      if (event.key === " " && entry.layout === "line" && !selectable && (hasChildren || (entry.preview_lines ? previewOverflow : entry.expandable))) { event.preventDefault(); activate(entry, hasChildren, previewOverflow); return; }
+      roving.keyDown(event, index, () => activate(entry, hasChildren, previewOverflow));
     },
     choose,
     activate,
