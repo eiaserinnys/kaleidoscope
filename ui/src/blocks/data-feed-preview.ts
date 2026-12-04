@@ -19,10 +19,10 @@ export function useFeedPreview(lines: number | undefined, body: string, expanded
     const element = ref.current;
     if (!element || !lines) { setOverflow(false); return; }
     const measure = () => {
-      const previous = element.style.maxHeight;
-      element.style.maxHeight = `calc(${lines} * 1lh)`;
+      const wasExpanded = element.classList.contains("is-expanded");
+      if (wasExpanded) element.classList.remove("is-expanded");
       const next = element.scrollHeight > element.clientHeight + 1;
-      element.style.maxHeight = previous;
+      if (wasExpanded) element.classList.add("is-expanded");
       setOverflow(next);
     };
     measure();
