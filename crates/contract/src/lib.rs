@@ -384,7 +384,9 @@ pub const CONTRACT_VERSION: u32 = 51;
 /// - 71판: `request` 원천의 `optional`(값이 없어도 그 원천을 읽는 식이 기다리거나 실패하지 않음).
 /// - 72판: 목록 그림 띠와 배지 줄, 접힘 묶음.
 /// - 73판: 작은 그림 띠, 미리보기와 칩, 겹친 그림과 글 아이콘.
-pub const BLOCK_SET_VERSION: u32 = LIST_STRIP_MEDIA_BLOCK_SET_VERSION;
+/// - 74판: 피드 한 줄, 항목 펼침과 고르기, 시간선과 선택 배지.
+pub const BLOCK_SET_VERSION: u32 = FEED_LINE_BLOCK_SET_VERSION;
+pub const FEED_LINE_BLOCK_SET_VERSION: u32 = 74;
 pub const LIST_STRIP_MEDIA_BLOCK_SET_VERSION: u32 = 73;
 
 pub const LIST_RAIL_BLOCK_SET_VERSION: u32 = 72;
@@ -2475,6 +2477,9 @@ pub enum Block {
     #[serde(alias = "thread")]
     Feed {
         entries: Binding,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        timeline: Option<bool>,
         #[serde(default)]
         #[ts(optional, as = "Option<bool>")]
         grouped: bool,
@@ -3315,6 +3320,8 @@ enum RawBlock {
     #[serde(alias = "thread")]
     Feed {
         entries: Binding,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<bool>,
         #[serde(default)]
         grouped: bool,
         #[serde(default)]
@@ -4044,6 +4051,7 @@ impl From<RawBlock> for Block {
             RawBlock::Properties { fields, layout } => Block::Properties { fields, layout },
             RawBlock::Feed {
                 entries,
+                timeline,
                 grouped,
                 format,
                 follow,
@@ -4055,6 +4063,7 @@ impl From<RawBlock> for Block {
                 item_menu,
             } => Block::Feed {
                 entries,
+                timeline,
                 grouped,
                 format,
                 follow,
@@ -4404,6 +4413,17 @@ fn tree_items_have_subtitle(value: &serde_json::Value) -> bool {
     serde_json::from_value::<Vec<data::TreeItem>>(value.clone()).is_ok_and(|items| any(&items))
 }
 
+fn feed_entries_need_line_set(value: &serde_json::Value) -> bool {
+    if let Some(items) = value.as_array() { return items.iter().any(feed_entries_need_line_set); }
+    let Some(object) = value.as_object() else { return false; };
+    ["layout", "expandable", "selectable"].iter().any(|key| object.contains_key(*key))
+        || object.get("badges").is_some_and(|badges| {
+            let has_optional = |badge: &serde_json::Value| badge.get("optional").is_some();
+            badges.as_array().map_or_else(|| has_optional(badges), |items| items.iter().any(has_optional))
+        })
+        || ["children", "items"].iter().any(|key| object.get(*key).is_some_and(feed_entries_need_line_set))
+}
+
 fn list_items_need_strip_media_set(value: &serde_json::Value) -> bool {
     if let Some(items) = value.as_array() { return items.iter().any(list_items_need_strip_media_set); }
     let Some(object) = value.as_object() else { return false; };
@@ -4446,6 +4466,8 @@ impl Block {
     /// 이 블록이 처음 생긴 블록 세트 판. 정의의 `requires.blocks`는 쓴 블록의 이 값 이상이어야 한다.
     pub fn introduced_in(&self) -> u32 {
         match self {
+            Block::Feed { timeline: Some(_), .. } => FEED_LINE_BLOCK_SET_VERSION,
+            Block::Feed { entries: Binding::Literal(value), .. } if feed_entries_need_line_set(value) => FEED_LINE_BLOCK_SET_VERSION,
             Block::Section { on_move: Some(_), .. } => SECTION_MOVE_BLOCK_SET_VERSION,
             Block::Text { icon: Some(_), .. }
             | Block::List { layout: ListLayout::Pile, .. }
