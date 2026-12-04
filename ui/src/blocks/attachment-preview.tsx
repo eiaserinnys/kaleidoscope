@@ -32,8 +32,8 @@ function BlobMedia({ mime, data_base64, kind }: { mime: string; data_base64: str
   }, [data_base64, kind, mime]);
   if (!url) return null;
   return kind === "video"
-    ? <video className="ks-attachment-viewer-media" src={url} controls />
-    : <audio className="ks-attachment-viewer-media" src={url} controls />;
+    ? <video className="ks-attachment-viewer-media" src={url} controls tabIndex={0} />
+    : <audio className="ks-attachment-viewer-media" src={url} controls tabIndex={0} />;
 }
 
 /** 쉘의 범용 첨부 뷰어. 미디어 참조와 이미 받은 바이트를 같은 화면으로 보여 주고 저장한다. */

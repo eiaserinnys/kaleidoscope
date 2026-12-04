@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AppDefinition, FeedMedia } from "../contract/contract";
 import { createFakeTransport } from "../core/fake-transport";
@@ -57,6 +58,29 @@ afterEach(() => {
   delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL;
   delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL;
   vi.restoreAllMocks();
+});
+
+it("영상 뷰어에서 닫기, 영상, 저장 순서로 초점이 순환한다", async () => {
+  stubBlobUrls();
+  setupViewer({ kind: "bytes", mime: "video/mp4", data_base64: "AAAA" }, "시연.mp4");
+  const video = await waitFor(() => {
+    const element = document.querySelector("video");
+    if (!element) throw new Error("영상 없음");
+    return element;
+  });
+  const close = screen.getByRole("button", { name: "닫기" });
+  const save = screen.getByRole("button", { name: "저장" });
+  expect(document.activeElement).toBe(close);
+  await userEvent.tab();
+  expect(document.activeElement).toBe(video);
+  await userEvent.tab();
+  expect(document.activeElement).toBe(save);
+  await userEvent.tab({ shift: true });
+  expect(document.activeElement).toBe(video);
+  await userEvent.tab({ shift: true });
+  expect(document.activeElement).toBe(close);
+  await userEvent.tab({ shift: true });
+  expect(document.activeElement).toBe(save);
 });
 
 it("받은 형식에 따라 그림, 영상, 소리, 마크다운, 글, 기타 화면을 그린다", async () => {
