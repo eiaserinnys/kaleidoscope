@@ -27,6 +27,7 @@ import { useLocalDraft } from "../data/use-local-draft";
 import { isRecord } from "../core/value-guards";
 import { openExternalLink } from "../components/external-link";
 import { StripMedia } from "./list-strip-media";
+import { useStripDrag } from "./use-strip-drag";
 
 const DOT_TONES: readonly string[] = ["default", "muted", "positive", "negative", "warning", "error"] satisfies MetricTone[];
 function dotTone(dot: unknown): MetricTone | null {
@@ -148,7 +149,8 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   const icons = block.layout === "icons";
   const strip = block.layout === "strip";
   const small = strip && block.size === "small";
-  const [edges, setEdges] = useState({ start: false, end: false });
+  const [edges, setEdges] = useState({ start: false, end: false, overflow: false });
+  const drag = useStripDrag(strip && edges.overflow);
   const [columns, setColumns] = useState(1);
   const measuredColumns = useRef<number | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -223,7 +225,7 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   useLayoutEffect(() => {
     const element = scroll.current;
     if (!strip || !element) return;
-    const update = () => setEdges({ start: element.scrollLeft > 1, end: element.scrollLeft + element.clientWidth < element.scrollWidth - 1 });
+    const update = () => setEdges({ start: element.scrollLeft > 1, end: element.scrollLeft + element.clientWidth < element.scrollWidth - 1, overflow: element.scrollWidth > element.clientWidth });
     const observer = new ResizeObserver(update);
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);
@@ -357,7 +359,7 @@ function ListReady({ block, context, pointer, value, more }: { block: Extract<Bl
   const heading = (entry: Extract<Row, { kind: "heading" }>) => entry.collapsible ? <div className="ks-feed-group-head" role="button" tabIndex={0} aria-expanded={!entry.collapsed} onClick={() => setCollapsedGroups((old) => ({ ...old, [entry.groupKey]: !entry.collapsed }))} onKeyDown={(event) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setCollapsedGroups((old) => ({ ...old, [entry.groupKey]: !entry.collapsed })); }
   }}><GroupHeading title={entry.title} meta={entry.meta} /><span className="ks-feed-group-chevron" aria-hidden="true"><DataIcon name={entry.collapsed ? "chevron-right" : "chevron-down"} /></span></div> : <GroupHeading title={entry.title} meta={entry.meta} />;
-  return <><div {...blockRoot} className={`ks-data-view ks-list${grid ? " is-grid" : icons ? " is-icons" : strip ? ` is-strip${small ? " is-small" : ""}${edges.start ? " fade-start" : ""}${edges.end ? " fade-end" : ""}` : ""}`} style={block.item_width ? { "--ks-list-grid-width": `var(--ks-repeat-grid-item-width-${block.item_width})` } as React.CSSProperties : undefined} ref={scroll} role={block.on_remove ? "list" : "listbox"} aria-multiselectable={!block.on_remove && multiple ? true : undefined} aria-label="목록"
+  return <><div {...blockRoot} {...(strip ? drag.handlers : {})} className={`ks-data-view ks-list${grid ? " is-grid" : icons ? " is-icons" : strip ? ` is-strip${small ? " is-small" : ""}${edges.start ? " fade-start" : ""}${edges.end ? " fade-end" : ""}${edges.overflow ? " is-draggable" : ""}${drag.dragging ? " is-dragging" : ""}` : ""}`} style={block.item_width ? { "--ks-list-grid-width": `var(--ks-repeat-grid-item-width-${block.item_width})` } as React.CSSProperties : undefined} ref={scroll} role={block.on_remove ? "list" : "listbox"} aria-multiselectable={!block.on_remove && multiple ? true : undefined} aria-label="목록"
     onMouseDownCapture={(event) => {
       pointerFocus.current = items[roving.focus]?.key ?? null;
       pointerTarget.current = event.target;

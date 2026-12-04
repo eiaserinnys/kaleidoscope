@@ -44,6 +44,98 @@ def scenario(probe):
     def strip(page):
         return page.locator(".ks-list.is-strip.is-small")
 
+    def drag_ready(page, ctx):
+        app = visit(page, ctx)
+        row = strip(page)
+        image = row.get_by_role("option", name="그림 3", exact=True)
+        image.locator("img").wait_for()
+        assert row.evaluate("el => el.scrollWidth > el.clientWidth")
+        assert image.locator("img").evaluate("el => el.draggable === false")
+        assert image.locator("img").evaluate("el => !el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true }))")
+        return app, row, image
+
+    def drag_start(page, ctx):
+        app, row, image = drag_ready(page, ctx)
+        image.hover()
+        assert image.evaluate("el => getComputedStyle(el).cursor") == "grab", "넘치는 띠 커서가 grab이어야 합니다"
+        return app
+
+    def drag_move(page, ctx):
+        app, row, image = drag_ready(page, ctx)
+        box = image.bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] / 2 - 120, box["y"] + box["height"] / 2, steps=6)
+        assert row.evaluate("el => getComputedStyle(el).cursor") == "grabbing", "끄는 중 커서가 grabbing이어야 합니다"
+        assert row.evaluate("el => el.scrollLeft") > 0, "끌면 띠가 가로로 이동해야 합니다"
+        return app
+
+    def drag_release(page, ctx):
+        app, row, image = drag_ready(page, ctx)
+        box = image.bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] / 2 - 120, box["y"] + box["height"] / 2, steps=6)
+        page.mouse.up()
+        assert row.evaluate("el => el.scrollLeft") > 0, "끌고 놓으면 띠가 가로로 이동해야 합니다"
+        assert page.get_by_role("dialog").count() == 0, "끌고 놓을 때 미리보기가 열리면 안 됩니다"
+        row.evaluate("el => { el.scrollLeft = 0; }")
+        image.click()
+        page.get_by_role("dialog", name="그림 3").wait_for()
+        page.keyboard.press("Escape")
+        return app
+
+    def drag_click(page, ctx):
+        app, row, image = drag_ready(page, ctx)
+        image.click()
+        page.get_by_role("dialog", name="그림 3").wait_for()
+        return app
+
+    def drag_threshold(page, ctx):
+        app, row, image = drag_ready(page, ctx)
+        box = image.bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - 6, y)
+        page.mouse.up()
+        assert row.evaluate("el => el.scrollLeft") == 0
+        page.get_by_role("dialog", name="그림 3").wait_for()
+        return app
+
+    def drag_default(page, ctx):
+        app = visit(page, ctx)
+        row = page.locator(".ks-list.is-strip:not(.is-small)")
+        row.scroll_into_view_if_needed()
+        image = row.get_by_role("option", name="그림 2", exact=True)
+        image.locator("img").wait_for()
+        assert row.evaluate("el => el.scrollWidth > el.clientWidth")
+        box = image.bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - 120, y, steps=6)
+        page.mouse.up()
+        assert row.evaluate("el => el.scrollLeft") > 0
+        assert page.get_by_role("dialog").count() == 0
+        return app
+
+    def drag_fits(page, ctx):
+        def one_image(route):
+            response = route.fetch()
+            body = response.text()
+            changed = body.replace('layout: "strip", size: "small", items: evidence', 'layout: "strip", size: "small", items: evidence.slice(0, 1)')
+            assert changed != body
+            route.fulfill(response=response, body=changed)
+        page.route(re.compile(r".*/data-views-app\.ts.*"), one_image)
+        app = visit(page, ctx)
+        row = strip(page)
+        image = row.get_by_role("option", name="그림 1", exact=True)
+        image.locator("img").wait_for()
+        assert row.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert image.evaluate("el => getComputedStyle(el).cursor") == "pointer"
+        return app
+
     def expanded(page, ctx):
         app = visit(page, ctx)
         video = strip(page).get_by_role("option", name="영상", exact=True)
@@ -154,7 +246,17 @@ def scenario(probe):
         assert dialog.get_by_role("button", name="닫기").evaluate("el => el === document.activeElement")
         page.wait_for_function("document.querySelector('video')?.readyState >= 2")
         page.keyboard.press("Tab")
+        assert dialog.locator("video").evaluate("el => el === document.activeElement")
+        page.keyboard.press("Tab")
         assert dialog.get_by_role("button", name="저장").evaluate("el => el === document.activeElement")
+        page.keyboard.press("Tab")
+        assert dialog.get_by_role("button", name="닫기").evaluate("el => el === document.activeElement")
+        page.keyboard.press("Shift+Tab")
+        assert dialog.get_by_role("button", name="저장").evaluate("el => el === document.activeElement")
+        page.keyboard.press("Shift+Tab")
+        assert dialog.locator("video").evaluate("el => el === document.activeElement")
+        page.keyboard.press("Shift+Tab")
+        assert dialog.get_by_role("button", name="닫기").evaluate("el => el === document.activeElement")
         page.keyboard.press("Escape")
         dialog.wait_for(state="hidden")
         page.wait_for_function("document.activeElement?.getAttribute('aria-label') === '영상'")
@@ -344,6 +446,13 @@ def scenario(probe):
         actual.close()
         return app
 
+    probe.state("drag-start", drag_start, widths=[390], themes=["dark"])
+    probe.state("drag-move", drag_move, widths=[390], themes=["dark"])
+    probe.state("drag-release", drag_release, widths=[390], themes=["dark"])
+    probe.state("drag-click", drag_click, widths=[390], themes=["dark"])
+    probe.state("drag-threshold", drag_threshold, widths=[390], themes=["dark"])
+    probe.state("drag-default", drag_default, widths=[390], themes=["dark"])
+    probe.state("drag-fits", drag_fits, widths=[1440], themes=["dark"])
     probe.state("expanded", expanded, widths=[1440, 390], themes=["dark", "light"])
     probe.state("folded", folded, widths=[390], themes=["dark", "light"])
     probe.state("folded-wide", folded, widths=[1440], themes=["dark", "light"])
