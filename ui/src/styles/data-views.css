@@ -136,6 +136,8 @@
 .ks-list-content.has-chips > .ks-list-title-line > .ks-list-title { min-width: 0; }
 .ks-list-content.has-chips > .ks-view-badges { align-self: flex-start; }
 .ks-list.is-strip { overflow-x: auto; overflow-y: hidden; }
+.ks-list.is-strip.is-draggable, .ks-list.is-strip.is-draggable * { cursor: grab; }
+.ks-list.is-strip.is-dragging, .ks-list.is-strip.is-dragging * { cursor: grabbing; }
 .ks-list-strip { height: calc(var(--ks-space-6) * 3); }
 .ks-list-strip .ks-list-card { width: 100%; padding-inline-end: var(--ks-space-2); }
 .ks-list-strip .ks-list-card .ks-media-thumbnail { width: 100%; height: calc(var(--ks-space-6) * 2); aspect-ratio: auto; }
