@@ -10,8 +10,8 @@ export function useStripDrag(enabled: boolean) {
     dragging,
     handlers: {
       onPointerDown(event: PointerEvent<HTMLDivElement>) {
-        if (event.pointerType !== "mouse" || event.button !== 0) return;
         suppressClick.current = false;
+        if (event.pointerType !== "mouse" || event.button !== 0) return;
         if (enabled) gesture.current = { pointerId: event.pointerId, x: event.clientX, scrollLeft: event.currentTarget.scrollLeft, dragging: false };
       },
       onPointerMove(event: PointerEvent<HTMLDivElement>) {
