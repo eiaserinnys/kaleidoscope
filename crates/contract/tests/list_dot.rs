@@ -50,9 +50,9 @@ fn dot_rejects_strings_that_are_not_a_tone() {
 }
 
 #[test]
-fn list_dot_set_is_70_and_the_current_set_is_72() {
+fn list_dot_set_is_70_and_the_current_set_is_74() {
     assert_eq!(N, 70);
-    assert_eq!(BLOCK_SET_VERSION, 73);
+    assert_eq!(BLOCK_SET_VERSION, 74);
 }
 
 #[test]

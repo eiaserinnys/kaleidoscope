@@ -344,7 +344,7 @@ export type AssetUpload = { id: string, version: number, format: AssetFormat, sh
  * 배지. 글만 쓰거나(`"진행 중"`) 색을 붙인다(`{ "text": "진행 중", "color": "#315da8" }`).
  * 색은 `#rgb`나 `#rrggbb`이고, 쉘이 글자 대비를 맞춘다.
  */
-export type Badge = string | { text: string, color?: string, };
+export type Badge = string | { text: string, color?: string, optional?: boolean, };
 
 /**
  * 4판 블록의 값 자리. 리터럴, 창 상태, 식 가운데 하나다.
@@ -585,7 +585,7 @@ on_remove?: Actions,
 /**
  * (43판) 묶음 자료의 action이 고를 수 있는 정적 동작 자리.
  */
-group_actions?: Array<GroupAction>, item_menu?: Array<ItemMenuEntry>, disabled?: Binding, } | { "type": "table", rows: Binding, columns: TableColumns, selection?: TableSelection, row_header?: string, sort?: SortSpec, selected?: Binding, on_select?: Actions, item_menu?: Array<ItemMenuEntry>, } | { "type": "properties", fields: Array<PropertyField>, layout?: PropertiesLayout, } | { "type": "feed", entries: Binding, grouped?: boolean, format?: TextFormat, follow?: boolean, 
+group_actions?: Array<GroupAction>, item_menu?: Array<ItemMenuEntry>, disabled?: Binding, } | { "type": "table", rows: Binding, columns: TableColumns, selection?: TableSelection, row_header?: string, sort?: SortSpec, selected?: Binding, on_select?: Actions, item_menu?: Array<ItemMenuEntry>, } | { "type": "properties", fields: Array<PropertyField>, layout?: PropertiesLayout, } | { "type": "feed", entries: Binding, timeline?: boolean, grouped?: boolean, format?: TextFormat, follow?: boolean, 
 /**
  * (블록 세트 7판) 본문 문단(`body`가 배열일 때)을 같은 너비의 칸으로 나란히 놓는다. 창이 좁아 칸마다
  * 최소 너비를 지킬 수 없으면 위아래로 쌓는다. 예: 여러 문단 비교.
@@ -1040,7 +1040,7 @@ export type FeedBody = string | Array<string>;
 /**
  * `feed` 항목. 이름(색과 초상)과 본문 줄들. 본문은 줄바꿈을 지키고 글을 고르고 복사할 수 있다.
  */
-export type FeedEntry = { key: string, name?: string, 
+export type FeedEntry = { key: string, layout?: FeedLayout, expandable?: boolean, preview_lines?: number, selectable?: boolean, name?: string, 
 /**
  * 이름의 색(`#rrggbb`).
  */
@@ -1056,7 +1056,7 @@ depth?: number,
 /**
  * 본문. 문자열 하나나 문자열 배열(문단마다 하나, 예: 한국어와 영어).
  */
-body: FeedBody, tone?: Tone, 
+body: FeedBody, tone?: FeedTone, 
 /**
  * 대댓글·하위 스레드 항목.
  */
@@ -1074,9 +1074,16 @@ checked?: boolean,
  */
 table?: boolean, };
 
+export type FeedLayout = "line";
+
 export type FeedMedia = { image: MediaRef, kind?: FeedMediaKind, alt?: string, };
 
 export type FeedMediaKind = "image" | "video" | "animation";
+
+/**
+ * 글의 결. `muted`는 눈에 덜 띄게, `error`는 오류 색으로.
+ */
+export type FeedTone = "default" | "muted" | "error";
 
 /**
  * 속성 값을 보이는 방법.

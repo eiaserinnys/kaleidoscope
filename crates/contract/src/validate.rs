@@ -2769,6 +2769,13 @@ fn valid_currency_code(value: &str) -> bool {
     value.len() == 3 && value.bytes().all(|byte| byte.is_ascii_uppercase())
 }
 
+fn invalid_feed_preview_lines(value: &serde_json::Value) -> bool {
+    if let Some(items) = value.as_array() { return items.iter().any(invalid_feed_preview_lines); }
+    let Some(entry) = value.as_object() else { return false; };
+    entry.get("preview_lines").is_some_and(|lines| !lines.as_u64().is_some_and(|n| (1..=3).contains(&n)))
+        || ["children", "items"].iter().any(|key| entry.get(*key).is_some_and(invalid_feed_preview_lines))
+}
+
 fn validate_block(block: &Block, definition: &AppDefinition, details: &mut Vec<String>, at: &str) {
     let introduced_in = block.introduced_in();
     if definition.requires.blocks < introduced_in {
@@ -3607,12 +3614,16 @@ fn validate_block(block: &Block, definition: &AppDefinition, details: &mut Vec<S
             }
         }
         Block::Feed {
+            entries,
             columns,
             copy,
             collapsible,
             selected,
             ..
         } => {
+            if matches!(entries, Binding::Literal(value) if invalid_feed_preview_lines(value)) {
+                details.push(format!("{at}: feed 항목의 preview_lines는 1부터 3까지입니다"));
+            }
             if (*columns || *copy) && definition.requires.blocks < 7 {
                 details.push(format!(
                     "{at}: feed의 columns, copy는 블록 세트 7판이라 requires.blocks가 7 이상이어야 합니다"
