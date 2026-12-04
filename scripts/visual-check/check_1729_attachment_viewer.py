@@ -589,6 +589,20 @@ def scene_viewer_video(browser, port, output, results, failures):
         m["originalCalls"] = media_calls(page, "clip.mp4", original=True)
         m["videoBox"] = trigger_box
         page.screenshot(path=str(output / "viewer-video.png"), animations="disabled")
+        keyboard = {"first": page.evaluate("document.activeElement?.getAttribute('aria-label')")}
+        page.keyboard.press("Tab")
+        keyboard["video"] = page.evaluate("document.activeElement === document.querySelector('video')")
+        page.locator("video").evaluate("video => { video.muted = true; }")
+        page.keyboard.press("Space")
+        page.wait_for_timeout(300)
+        keyboard["playing"] = page.locator("video").evaluate("video => !video.paused")
+        page.keyboard.press("Space")
+        keyboard["paused"] = page.locator("video").evaluate("video => video.paused")
+        page.keyboard.press("Tab")
+        keyboard["save"] = page.evaluate("document.activeElement?.getAttribute('aria-label')")
+        page.keyboard.press("Shift+Tab")
+        keyboard["reverseVideo"] = page.evaluate("document.activeElement === document.querySelector('video')")
+        m["keyboard"] = keyboard
         playback = page.locator("video").evaluate("""async (video) => {
           video.muted = true;
           try { await video.play(); } catch (error) { return { playError: String(error), currentTime: video.currentTime, paused: video.paused }; }
@@ -605,12 +619,18 @@ def scene_viewer_video(browser, port, output, results, failures):
             "video_decoded": video.get("videoWidth") == 320 and video.get("videoHeight") == 180,
             "video_aspect_ratio": video.get("width") and video.get("height") and abs(video["width"] / video["height"] - video["videoWidth"] / video["videoHeight"]) <= 0.01,
             "plays": playback.get("currentTime", 0) > 0.2 and playback.get("paused") is False and playback.get("playError") is None,
+            "keyboard_first_close": keyboard["first"] == "닫기",
+            "keyboard_tab_video": keyboard["video"],
+            "keyboard_space_plays": keyboard["playing"],
+            "keyboard_space_pauses": keyboard["paused"],
+            "keyboard_tab_save": keyboard["save"] == "저장",
+            "keyboard_shift_tab_video": keyboard["reverseVideo"],
         }
         page.keyboard.press("Escape")
         page.wait_for_timeout(300)
         state = closed_state(page)
         m["afterEscape"] = state
-        checks["escape_returns_to_chip"] = state["dialog"] is False and state["label"] == CLIP
+        checks["escape_returns_to_chip"] = state["dialog"] is False and state["label"] == CLIP and state["focus"] is True
         # 영상 뷰어도 본문 빈자리(영상 밖)를 누르면 닫히고 연 칩으로 초점이 돌아간다.
         open_by_click(app, CLIP)
         wait_dialog(page)
@@ -623,6 +643,13 @@ def scene_viewer_video(browser, port, output, results, failures):
         body_state = closed_state(page)
         m["bodyClick"] = body_state
         checks["body_click_closes_video"] = body_state["dialog"] is False and body_state["label"] == CLIP and body_state["focus"] is True
+        page.keyboard.press("Enter")
+        wait_dialog(page)
+        checks["enter_opens_video"] = page.evaluate("document.querySelector('[role=dialog]')?.getAttribute('aria-label')") == CLIP
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
+        keyboard_close = closed_state(page)
+        checks["keyboard_escape_returns_to_chip"] = keyboard_close["dialog"] is False and keyboard_close["label"] == CLIP and keyboard_close["focus"] is True
         record(results, failures, "viewer-video", m, checks)
     finally:
         page.close()

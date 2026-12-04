@@ -83,6 +83,36 @@ const clientChatApp = {
     footer: { type: "text", value: { client: "footer" }, style: "body" },
   },
 } as unknown as AppDefinition;
+const chatHeaderMode = new URLSearchParams(window.location.search).get("chat_header");
+if (chatHeaderMode) {
+  const evidence = [
+    { key: "image", title: "그림", image: { permission: "media", path: "landscape.png" } },
+    { key: "video", title: "영상", image: { permission: "media", path: "poster.jpg" }, preview: { permission: "media", path: "clip.mp4" }, image_icon: "play" },
+    { key: "file", title: "회의 자료", icon: "file" },
+  ];
+  const band = { type: "stack", direction: "column", gap: "small", children: [
+    { type: "stack", direction: "row", align: "center", fill: 1, children: [
+      { type: "text", value: "증거 3건" },
+      { type: "text", value: "" },
+      { type: "when", value: { state: "open" }, child: { type: "button", label: "접기", variant: "chip", on_click: [{ set_state: "open", value: false }] } },
+      { type: "when", value: { expr: "$not($state.open)" }, child: { type: "button", label: "펼치기", variant: "chip", on_click: [{ set_state: "open", value: true }] } },
+    ] },
+    { type: "when", value: { state: "open" }, child: { type: "list", layout: "strip", size: "small", items: evidence } },
+  ] };
+  const agentHeader = { type: "stack", direction: "column", gap: "small", children: [
+    { type: "notice", kind: "info", message: "다른 세션이 허용을 기다립니다" },
+    { type: "text", style: "meta", value: "상태 줄 · 사용량" },
+  ] };
+  const chat = { ...clientChatApp.ui, footer: chatHeaderMode === "agent" ? { type: "text", value: { client: "footer" }, style: "body" } : undefined,
+    ...(chatHeaderMode === "plain" ? {} : { input_header: chatHeaderMode === "agent" ? agentHeader : { type: "when", value: { state: "show" }, child: band } }) };
+  clientChatApp.state = { open: true, show: chatHeaderMode !== "empty" };
+  clientChatApp.permissions = [{ module: "files", id: "media", access: "read", label: "첨부" }];
+  clientChatApp.ui = (chatHeaderMode === "agent" ? chat : { type: "tabs", tabs: [{ label: "작업 이력", child: {
+    type: "stack", direction: "column", gap: "none", fill: 0, children: [
+      { type: "feed", entries: [{ key: "history", name: "작업 기록", body: "결과를 확인했습니다." }] }, chat,
+    ],
+  } }] }) as unknown as AppDefinition["ui"];
+}
 const visualPreviewDefinitions = [earthJson, marketJson, profilerJson, readerJson].map((definition) => definition as unknown as AppDefinition);
 const shellSelectionApp: AppDefinition = {
   id: "shell-selection-test", name: "선택 간격 시험", requires: { blocks: 10, modules: {} }, permissions: [],
@@ -412,6 +442,10 @@ if (!coreUrl) {
     }
     if (event.data?.type === "chat-test-snapshot-request") {
       if (holdClientChatSnapshot) { holdClientChatSnapshot = false; clientChatSnapshotPending = true; return; }
+      if (chatHeaderMode) {
+        clientChatWindowData?.publishClientChat("thread", { kind: "snapshot", items: [], stream_id: null, text: "", busy: false, tool: null, queued: [] });
+        return;
+      }
       frame.contentWindow?.postMessage({ type: "chat-test-continue-snapshot" }, "*");
       return;
     }
