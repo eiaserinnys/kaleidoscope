@@ -414,10 +414,15 @@
 .ks-feed-line-name.has-color { color: oklch(from var(--ks-feed-name-color) clamp(var(--ks-name-lightness-min), l, var(--ks-name-lightness-max)) min(c, max(var(--ks-name-chroma-max), min(l - var(--ks-name-lightness-min), var(--ks-name-lightness-max) - l) * 1000)) h); }
 .ks-feed-line > .ks-view-badges { flex-wrap: nowrap; }
 .ks-feed-line-body { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ks-feed-line-chevron { flex: none; display: flex; align-items: center; }
+.ks-feed-line-body.has-toggle { flex: 0 1 auto; }
+.ks-feed-line-toggle, .ks-feed-line-chevron { flex: none; display: flex; align-items: center; }
+.ks-feed-line-toggle { color: var(--ks-color-muted); }
+.ks-feed-line-chevron { margin-inline-start: auto; }
 .ks-feed-line-entry.is-muted { color: var(--ks-color-muted); }
 .ks-feed-line-entry.is-muted .ks-feed-line-name.has-color { color: inherit; }
-.ks-feed-line-entry.is-muted :is(.ks-feed-avatar, .ks-view-badges) { opacity: .6; }
+.ks-feed-line-entry.is-muted .ks-view-meta { color: var(--ks-color-muted); }
+.ks-feed-line-entry.is-muted .ks-view-badges .ks-badge { color: var(--ks-color-muted) !important; background: var(--ks-color-surface-solid) !important; }
+.ks-feed-line-entry.is-muted .ks-feed-avatar:not(.ks-feed-dot) > * { opacity: .6; }
 .ks-feed-dot { display: grid; flex: none; place-items: center; }
 .ks-feed-dot::after { content: ""; width: var(--ks-space-2); height: var(--ks-space-2); border-radius: 50%; background: var(--ks-color-muted); }
 .ks-feed-line-entry.is-selectable:hover { background: var(--ks-color-hover); }

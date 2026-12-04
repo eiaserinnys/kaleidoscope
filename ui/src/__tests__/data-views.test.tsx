@@ -1713,14 +1713,20 @@ it("고를 수 없는 피드 줄은 동작과 꺽쇠가 없고 다른 줄은 고
 });
 
 it("자식이 있는 한 줄은 답글 배지 없이 줄을 눌러 접고 편다", async () => {
-  setup({ type: "feed", entries: [{ key: "p", layout: "line", body: "부모", collapsed: true, children: [{ key: "c", layout: "line", body: "자식" }] }] } as unknown as Block, {}, 74);
+  setup({ type: "feed", on_select: { set_state: "choice" }, entries: [{ key: "p", layout: "line", selectable: false, body: "부모", collapsed: true, children: [{ key: "c", layout: "line", body: "자식" }] }] } as unknown as Block, { choice: "" }, 74);
   const row = (await screen.findByText("부모")).closest("article")!;
   expect(row.textContent).not.toContain("답글");
   expect(row.getAttribute("aria-expanded")).toBe("false");
+  expect(row.querySelector(".ks-feed-line-toggle .lucide-chevron-down")).toBeTruthy();
+  expect(row.querySelector(".ks-feed-line-chevron")).toBeNull();
   expect(screen.queryByText("자식")).toBeNull();
   fireEvent.click(row);
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  expect(row.querySelector(".ks-feed-line-toggle .lucide-chevron-up")).toBeTruthy();
   expect(screen.getByText("자식")).toBeTruthy();
   fireEvent.keyDown(row, { key: " " });
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  expect(row.querySelector(".ks-feed-line-toggle .lucide-chevron-down")).toBeTruthy();
   expect(screen.queryByText("자식")).toBeNull();
 });
 
@@ -1728,8 +1734,10 @@ it("펼칠 수 있는 한 줄은 전문과 미리보기를 바꿔 보여 준다"
   setup({ type: "feed", format: "markdown", entries: [{ key: "a", layout: "line", expandable: true, body: "첫 줄\n\n**전문**" }] } as unknown as Block, {}, 74);
   const row = (await screen.findByText("첫 줄")).closest("article")!;
   expect(row.getAttribute("aria-expanded")).toBe("false");
+  expect(row.querySelector(".ks-feed-line-toggle")).toBeNull();
   fireEvent.click(row);
   expect(row.getAttribute("aria-expanded")).toBe("true");
+  expect(row.querySelector(".ks-feed-line-toggle")).toBeNull();
   expect(row.querySelector(".ks-feed-line-body")).toBeNull();
   expect(within(row).getByText("전문").tagName).toBe("STRONG");
   fireEvent.keyDown(row, { key: "Enter" });

@@ -132,7 +132,8 @@ const FeedRow = memo(function FeedRow({ item, index, count, collapsed, expanded,
       {typeof entry.name === "string" && <strong className={`ks-feed-line-name${nameColor ? " has-color" : ""}`} style={nameColor ? { "--ks-feed-name-color": nameColor } as React.CSSProperties : undefined}>{entry.name}</strong>}
       {(entry.badges?.length ?? 0) > 0 && <span className="ks-view-badges">{entry.badges!.map((badge, i) => <span key={i} className={typeof badge === "object" && badge.optional ? "is-optional" : undefined}><Badge value={badge} /></span>)}</span>}
       {meta}
-      {!expanded && <span className="ks-feed-line-body">{bodyParts[0]?.split(/\r?\n/, 1)[0]}</span>}
+      {!expanded && <span className={`ks-feed-line-body${item.replyCount > 0 ? " has-toggle" : ""}`}>{bodyParts[0]?.split(/\r?\n/, 1)[0]}</span>}
+      {item.replyCount > 0 && <span className="ks-feed-line-toggle" aria-hidden="true"><DataIcon name={collapsed ? "chevron-down" : "chevron-up"} size="inline" /></span>}
       {rowSelectable && <span className="ks-feed-line-chevron" aria-hidden="true"><DataIcon name="chevron-right" /></span>}
     </div>{expanded && <div className="ks-feed-body">{bodyParts.map((part, i) => <div key={i}>{format === "markdown" ? <MarkdownText>{part}</MarkdownText> : part}</div>)}</div>}</div>
   </article>;
