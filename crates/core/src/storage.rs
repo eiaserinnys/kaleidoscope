@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chrono::Utc;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -9,7 +10,11 @@ use kaleidoscope_contract::{
     errors, migrate_window_state, AppVersion, CoreError, DeviceState, SharedState,
 };
 
+mod flusher;
+pub(crate) use flusher::{start_flusher, StorageFlusher};
+
 const FORMAT: u32 = 1;
+const VERSIONS_FILE: &str = "app-versions.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct LinkFile {
@@ -29,6 +34,12 @@ struct SharedFile {
     format: u32,
     #[serde(flatten)]
     shared: SharedState,
+}
+
+#[derive(Serialize)]
+struct VersionsFile<'a> {
+    format: u32,
+    app_versions: &'a [AppVersion],
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -54,19 +65,16 @@ pub(crate) fn load_shared(data_dir: &Path) -> Result<SharedState, CoreError> {
         Ok(raw) => raw,
         Err(_) => return recover_shared_state(&path),
     };
-    let Some(raw_versions) = raw
-        .get("app_versions")
-        .and_then(serde_json::Value::as_array)
-    else {
+    let serde_json::Value::Object(mut root) = raw else {
         return recover_shared_state(&path);
     };
-    let raw_versions = raw_versions.clone();
-    let mut without_versions = raw;
-    let Some(root) = without_versions.as_object_mut() else {
-        return recover_shared_state(&path);
-    };
-    root.insert("app_versions".into(), serde_json::Value::Array(Vec::new()));
-    let mut file: SharedFile = match serde_json::from_value(without_versions) {
+    let inline_versions =
+        match root.insert("app_versions".into(), serde_json::Value::Array(Vec::new())) {
+            Some(serde_json::Value::Array(versions)) => Some(versions),
+            Some(_) => return recover_shared_state(&path),
+            None => None,
+        };
+    let mut file: SharedFile = match serde_json::from_value(serde_json::Value::Object(root)) {
         Ok(file) => file,
         Err(_) => return recover_shared_state(&path),
     };
@@ -74,10 +82,19 @@ pub(crate) fn load_shared(data_dir: &Path) -> Result<SharedState, CoreError> {
         return recover_shared_state(&path);
     }
 
+    let (versions_path, raw_versions) = match inline_versions {
+        Some(versions) => (path, versions),
+        None => {
+            let versions_path = data_dir.join(VERSIONS_FILE);
+            let versions = load_versions(&versions_path)?;
+            (versions_path, versions)
+        }
+    };
+    let mut versions = Vec::new();
     let mut skipped_versions = Vec::new();
     for raw_version in raw_versions {
         match serde_json::from_value::<AppVersion>(raw_version.clone()) {
-            Ok(version) => file.shared.app_versions.push(version),
+            Ok(version) => versions.push(version),
             Err(reason) => {
                 let app_id = raw_version
                     .get("app_id")
@@ -89,7 +106,7 @@ pub(crate) fn load_shared(data_dir: &Path) -> Result<SharedState, CoreError> {
                     .and_then(|version| u32::try_from(version).ok())
                     .unwrap_or_default();
                 let error = errors::DESK_LOCAL_STATE_APP_VERSION_SKIPPED(
-                    path.display(),
+                    versions_path.display(),
                     app_id,
                     version_number,
                     reason,
@@ -108,11 +125,32 @@ pub(crate) fn load_shared(data_dir: &Path) -> Result<SharedState, CoreError> {
             }
         }
     }
+    file.shared.app_versions = Arc::new(versions);
     repair_windows_for_skipped_versions(&mut file.shared, &skipped_versions);
     for desktop in &mut file.shared.desktops {
         desktop.sharing.clear();
     }
     Ok(file.shared)
+}
+
+fn load_versions(path: &Path) -> Result<Vec<serde_json::Value>, CoreError> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(errors::DESK_LOCAL_STATE_READ_FAILED(path.display())
+                .and_details(vec![error.to_string()]));
+        }
+    };
+    if let Ok(serde_json::Value::Object(mut root)) = serde_json::from_slice(&bytes) {
+        if root.get("format").and_then(serde_json::Value::as_u64) == Some(FORMAT.into()) {
+            if let Some(serde_json::Value::Array(versions)) = root.remove("app_versions") {
+                return Ok(versions);
+            }
+        }
+    }
+    move_broken_if_present(path, VERSIONS_FILE)?;
+    Ok(Vec::new())
 }
 
 fn recover_shared_state(path: &Path) -> Result<SharedState, CoreError> {
@@ -245,33 +283,46 @@ pub(crate) fn save_state(
     shared: &SharedState,
     device: &DeviceState,
 ) -> Result<(), CoreError> {
-    save_shared(data_dir, shared)?;
+    save_shared(data_dir, shared, &mut None)?;
     save_device(data_dir, device)
 }
 
-pub(crate) fn save_changed_state(
+/// `saved_versions`는 이 폴더에 마지막으로 쓴 앱 정의다. 그대로면 정의 파일을 다시 쓰지 않는다.
+fn save_shared(
     data_dir: &Path,
     shared: &SharedState,
-    device: &DeviceState,
-    shared_changed: bool,
-    device_changed: bool,
+    saved_versions: &mut Option<Arc<Vec<AppVersion>>>,
 ) -> Result<(), CoreError> {
-    if shared_changed {
-        save_shared(data_dir, shared)?;
+    let versions = &shared.app_versions;
+    if !saved_versions
+        .as_ref()
+        .is_some_and(|saved| Arc::ptr_eq(saved, versions))
+    {
+        write_atomic(
+            &data_dir.join(VERSIONS_FILE),
+            serde_json::to_vec(&VersionsFile {
+                format: FORMAT,
+                app_versions: versions,
+            }),
+        )?;
+        *saved_versions = Some(Arc::clone(versions));
     }
-    if device_changed {
-        save_device(data_dir, device)?;
-    }
-    Ok(())
-}
-
-fn save_shared(data_dir: &Path, shared: &SharedState) -> Result<(), CoreError> {
-    save_atomic(
-        &data_dir.join("state.json"),
-        &SharedFile {
-            format: FORMAT,
-            shared: shared.clone(),
+    let state = serde_json::to_value(SharedFile {
+        format: FORMAT,
+        shared: SharedState {
+            app_versions: Default::default(),
+            ..shared.clone()
         },
+    })
+    .map(|mut state| {
+        if let Some(root) = state.as_object_mut() {
+            root.remove("app_versions");
+        }
+        state
+    });
+    write_atomic(
+        &data_dir.join("state.json"),
+        state.and_then(|state| serde_json::to_vec(&state)),
     )
 }
 
@@ -286,7 +337,11 @@ fn save_device(data_dir: &Path, device: &DeviceState) -> Result<(), CoreError> {
 }
 
 pub(crate) fn save_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), CoreError> {
-    let bytes = serde_json::to_vec_pretty(value).map_err(|error| {
+    write_atomic(path, serde_json::to_vec_pretty(value))
+}
+
+fn write_atomic(path: &Path, serialized: serde_json::Result<Vec<u8>>) -> Result<(), CoreError> {
+    let bytes = serialized.map_err(|error| {
         errors::DESK_LOCAL_STATE_SERIALIZE_FAILED().and_details(vec![error.to_string()])
     })?;
     let file_name = path
@@ -321,130 +376,4 @@ fn recovery_rename_error(error: std::io::Error, path: &Path) -> CoreError {
         errors::DESK_LOCAL_STATE_RECOVERY_RENAME_FAILED(path.display())
     };
     mapped.and_details(vec![error.to_string()])
-}
-
-#[derive(Default)]
-struct DirtyFlags {
-    shared: bool,
-    device: bool,
-    sync: bool,
-    stop: bool,
-}
-
-#[derive(Default)]
-struct FlushSignal {
-    dirty: std::sync::Mutex<DirtyFlags>,
-    changed: std::sync::Condvar,
-}
-
-#[derive(Default)]
-pub(crate) struct StorageFlusher {
-    signal: std::sync::Arc<FlushSignal>,
-    worker: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
-}
-
-impl StorageFlusher {
-    pub(crate) fn schedule(
-        &self,
-        shared: bool,
-        device: bool,
-        sync: bool,
-        profiler: &crate::profiler::Profiler,
-    ) {
-        let mut dirty = self.signal.dirty.lock().unwrap();
-        let coalesced =
-            (shared && dirty.shared) || (device && dirty.device) || (sync && dirty.sync);
-        dirty.shared |= shared;
-        dirty.device |= device;
-        dirty.sync |= sync;
-        profiler.debounced(coalesced);
-        self.signal.changed.notify_one();
-    }
-    pub(crate) fn clear_sync(&self) {
-        self.signal.dirty.lock().unwrap().sync = false;
-    }
-    pub(crate) fn stop(&self) {
-        let mut dirty = self.signal.dirty.lock().unwrap();
-        dirty.stop = true;
-        self.signal.changed.notify_one();
-        drop(dirty);
-        if let Some(worker) = self.worker.lock().unwrap().take() {
-            if worker.join().is_err() {
-                eprintln!("상태 저장 스레드가 예기치 않게 끝났습니다");
-            }
-        }
-    }
-}
-
-impl crate::Inner {
-    pub(crate) fn save_state_locked(
-        &self,
-        state: &crate::CoreState,
-        shared: bool,
-        device: bool,
-        sync: bool,
-    ) -> Result<(), CoreError> {
-        let mut dirty = self.flusher.signal.dirty.lock().unwrap();
-        let write_shared = shared || dirty.shared;
-        let write_device = device || dirty.device;
-        let write_sync = sync || dirty.sync;
-        if !(write_shared || write_device || write_sync) {
-            return Ok(());
-        }
-        let started = std::time::Instant::now();
-        save_changed_state(
-            &self.data_dir,
-            &state.shared,
-            &state.device,
-            write_shared,
-            write_device,
-        )?;
-        if write_sync {
-            crate::sync_state::save(&self.data_dir, &state.sync)?;
-        }
-        dirty.shared = false;
-        dirty.device = false;
-        dirty.sync = false;
-        self.profiler.span(
-            "storage.flush",
-            "저장",
-            "",
-            "",
-            started.elapsed().as_secs_f64() * 1000.0,
-            0,
-            0,
-            "",
-        );
-        Ok(())
-    }
-}
-
-pub(crate) fn start_flusher(inner: &std::sync::Arc<crate::Inner>) {
-    let weak = std::sync::Arc::downgrade(inner);
-    let signal = inner.flusher.signal.clone();
-    let worker = std::thread::Builder::new()
-        .name("kaleidoscope-storage".into())
-        .spawn(move || loop {
-            let mut dirty = signal.dirty.lock().unwrap();
-            while !dirty.stop && !(dirty.shared || dirty.device || dirty.sync) {
-                dirty = signal.changed.wait(dirty).unwrap();
-            }
-            if dirty.stop {
-                break;
-            }
-            let (guard, _) = signal
-                .changed
-                .wait_timeout_while(dirty, std::time::Duration::from_millis(25), |flags| {
-                    !flags.stop
-                })
-                .unwrap();
-            drop(guard);
-            let Some(inner) = weak.upgrade() else { break };
-            let state = inner.state.lock().unwrap();
-            if let Err(err) = inner.save_state_locked(&state, false, false, false) {
-                eprintln!("상태를 저장할 수 없습니다: {}", err.message);
-            }
-        })
-        .expect("상태 저장 스레드를 시작할 수 없습니다");
-    *inner.flusher.worker.lock().unwrap() = Some(worker);
 }

@@ -61,7 +61,7 @@ fn request_rejects_missing_permissions_version_unsafe_headers_and_body() {
     assert!(!error.message.contains("secret"));
     {
         let mut state = core.inner.state.lock().unwrap();
-        let version = state.shared.app_versions.iter_mut().find(|v| v.app_id == "http-fixture").unwrap();
+        let version = std::sync::Arc::make_mut(&mut state.shared.app_versions).iter_mut().find(|v| v.app_id == "http-fixture").unwrap();
         version.definition.requires.modules.insert("http".into(), 2);
     }
     assert_eq!(call(&meta, &[]), "DATA_CLIENT_HTTP_REQUEST_MODULE_VERSION");

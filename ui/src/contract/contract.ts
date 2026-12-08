@@ -858,7 +858,12 @@ details: Array<string>, };
 /**
  * 코어가 화면에 보내는 이벤트. `event`로 가른다.
  */
-export type CoreEvent = { "event": "window.control", request: WindowControlRequest, } | { "event": "state.changed", snapshot: ShellSnapshot, sequence: number, } | { "event": "files.changed", root: string, changes: Array<FileChange>, } | { "event": "conversation.apply_status", app_id: string, status: ConversationApplyStatus, } | { "event": "app.open_requested", app_id: string, workspace_id?: string, } | { "event": "conversation.update", thread_id: string, update: ConversationEvent, } | { "event": "conversation.error", thread_id: string, error: CoreError, } | { "event": "conversation.draft", window_id: string, request_id: string, text: string, attachments: Array<ConversationUpload>, failed: boolean, } | { "event": "web.update", window_id: string, page: WebPage, } | { "event": "data.update", window_id: string, view: DataView, } | { "event": "storage.update", window_id: string, update: StorageUpdate, } | { "event": "store.server_permission", window_id: string, request_id: string, app_name: string, server: string, } | { "event": "app.install_permission", owner: InstallConsentOwner, request_id: string, app_name: string, release: number, installed_release?: number, store_url: string, 
+export type CoreEvent = { "event": "window.control", request: WindowControlRequest, } | { "event": "state.changed", snapshot: ShellSnapshot, sequence: number, 
+/**
+ * 참이면 이 구독자가 앞 사건에서 받은 앱 정의가 그대로라 `snapshot.shared.app_versions`를 비워 보낸다.
+ * 화면은 직전 정의를 유지한다.
+ */
+app_versions_unchanged?: boolean, } | { "event": "files.changed", root: string, changes: Array<FileChange>, } | { "event": "conversation.apply_status", app_id: string, status: ConversationApplyStatus, } | { "event": "app.open_requested", app_id: string, workspace_id?: string, } | { "event": "conversation.update", thread_id: string, update: ConversationEvent, } | { "event": "conversation.error", thread_id: string, error: CoreError, } | { "event": "conversation.draft", window_id: string, request_id: string, text: string, attachments: Array<ConversationUpload>, failed: boolean, } | { "event": "web.update", window_id: string, page: WebPage, } | { "event": "data.update", window_id: string, view: DataView, } | { "event": "storage.update", window_id: string, update: StorageUpdate, } | { "event": "store.server_permission", window_id: string, request_id: string, app_name: string, server: string, } | { "event": "app.install_permission", owner: InstallConsentOwner, request_id: string, app_name: string, release: number, installed_release?: number, store_url: string, 
 /**
  * 지금 설치된 앱의 스토어 출처. 커스텀 앱이면 없다.
  */
@@ -1698,7 +1703,11 @@ export type SettingsDecl = { ui: Block, available?: Binding, };
 /**
  * 기기 사이에 맞출 상태. 2단계 동기화의 단위다.
  */
-export type SharedState = { apps: Array<App>, app_versions: Array<AppVersion>, workspaces: Array<Workspace>, desktops: Array<Desktop>, windows: Array<AppWindow>, desktop_shortcuts?: Array<DesktopShortcut>, desktop_wallpapers?: Array<DesktopWallpaper>, 
+export type SharedState = { apps: Array<App>, 
+/**
+ * 앱 정의는 커서 복제본끼리 같이 쓴다. 고칠 때는 `Arc::make_mut`을 쓴다.
+ */
+app_versions: Array<AppVersion>, workspaces: Array<Workspace>, desktops: Array<Desktop>, windows: Array<AppWindow>, desktop_shortcuts?: Array<DesktopShortcut>, desktop_wallpapers?: Array<DesktopWallpaper>, 
 /**
  * None은 아직 서버에서 계정 설정을 받지 않은 상태다.
  */

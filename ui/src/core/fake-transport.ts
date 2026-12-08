@@ -177,6 +177,7 @@ function fillSnapshotDefinitions(snapshot: ShellSnapshot): ShellSnapshot {
 export function createFakeTransport(seed: FakeTransportSeed): FakeTransport {
   let snapshot: ShellSnapshot = fillSnapshotDefinitions(seed.snapshot);
   let sequence = 0;
+  let sentVersions: ShellSnapshot["shared"]["app_versions"] | null = null;
   const files = new Map<string, FakeFile>();
   const storage = new Map<string, { content: JsonValue; revision: string }>();
   const eventListeners = new Set<(event: CoreEvent) => void>();
@@ -207,13 +208,17 @@ export function createFakeTransport(seed: FakeTransportSeed): FakeTransport {
   let wallpaperNumber = 1;
 
   const emitState = () => {
-    const event: CoreEvent = { event: "state.changed", snapshot: clone(snapshot), sequence: ++sequence };
+    const unchanged = snapshot.shared.app_versions === sentVersions;
+    sentVersions = snapshot.shared.app_versions;
+    const sent = unchanged ? { ...snapshot, shared: { ...snapshot.shared, app_versions: [] } } : snapshot;
+    const event: CoreEvent = { event: "state.changed", snapshot: clone(sent), sequence: ++sequence, ...(unchanged ? { app_versions_unchanged: true } : {}) };
     for (const listener of eventListeners) listener(event);
   };
 
   const emit = (event: Exclude<CoreEvent, { event: "state.changed" }> | { event: "state.changed"; snapshot: ShellSnapshot; sequence?: number }) => {
     if (event.event === "state.changed") {
       snapshot = fillSnapshotDefinitions(event.snapshot);
+      sentVersions = snapshot.shared.app_versions;
       const next = { ...event, snapshot: clone(snapshot), sequence: ++sequence };
       for (const listener of eventListeners) listener(clone(next));
     } else for (const listener of eventListeners) listener(clone(event));

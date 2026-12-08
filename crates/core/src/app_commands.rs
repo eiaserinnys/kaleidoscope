@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use kaleidoscope_contract::registry::RegistryApp;
 use kaleidoscope_contract::{
@@ -125,10 +126,9 @@ pub(crate) fn ensure_builtin(state: &mut CoreState) {
             .shared
             .apps
             .retain(|app| !kaleidoscope_contract::builtin::is_retired_builtin(&app.id));
-        state
-            .shared
-            .app_versions
-            .retain(|version| !kaleidoscope_contract::builtin::is_retired_builtin(&version.app_id));
+        drop_versions(&mut state.shared, |version| {
+            kaleidoscope_contract::builtin::is_retired_builtin(&version.app_id)
+        });
         state
             .device
             .pc_access
@@ -145,10 +145,7 @@ pub(crate) fn ensure_builtin(state: &mut CoreState) {
         .map(|app| app.id.clone())
         .collect();
     state.shared.apps.retain(|app| !moved.contains(&app.id));
-    state
-        .shared
-        .app_versions
-        .retain(|version| !moved.contains(&version.app_id));
+    drop_versions(&mut state.shared, |version| moved.contains(&version.app_id));
     crate::layout_apply::reconcile(state);
     for row in crate::builtin::builtin_apps() {
         let same = state
@@ -205,10 +202,7 @@ pub(crate) fn remove_registry_app(state: &mut CoreState, app_id: &str) {
         return;
     }
     state.shared.apps.retain(|app| app.id != app_id);
-    state
-        .shared
-        .app_versions
-        .retain(|version| version.app_id != app_id);
+    drop_versions(&mut state.shared, |version| version.app_id == app_id);
     state
         .device
         .pc_access
@@ -296,10 +290,14 @@ fn apply_version(state: &mut CoreState, app: App, version: AppVersion, replace_h
         state.shared.apps.push(app);
     }
     if replace_history {
-        state
-            .shared
-            .app_versions
-            .retain(|existing| existing.app_id != version.app_id);
+        drop_versions(&mut state.shared, |existing| existing.app_id == version.app_id);
     }
-    state.shared.app_versions.push(version.clone());
+    Arc::make_mut(&mut state.shared.app_versions).push(version);
+}
+
+/// 지울 것이 없으면 정의를 건드리지 않는다. 건드리면 바뀐 것으로 보고 다시 보내고 쓴다.
+fn drop_versions(shared: &mut SharedState, dropped: impl Fn(&AppVersion) -> bool) {
+    if shared.app_versions.iter().any(&dropped) {
+        Arc::make_mut(&mut shared.app_versions).retain(|version| !dropped(version));
+    }
 }

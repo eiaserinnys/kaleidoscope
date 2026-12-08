@@ -26,19 +26,19 @@ fn app_icon_uses_the_installed_exact_version_without_a_window() {
         next.version = 2;
         next.definition.icon.as_mut().unwrap().asset = "builtin-weather-rain".into();
         next.definition.assets[0].id = "builtin-weather-rain".into();
-        state.shared.app_versions.push(next);
+        std::sync::Arc::make_mut(&mut state.shared.app_versions).push(next);
     }
     let second = serde_json::to_value(core.handle(request(2)).unwrap()).unwrap();
     assert_ne!(reply["media"]["data_base64"], second["media"]["data_base64"]);
     {
         let mut state = core.inner.state.lock().unwrap();
-        let version = state.shared.app_versions.iter_mut().find(|v| v.app_id == "icon-test" && v.version == 1).unwrap();
+        let version = std::sync::Arc::make_mut(&mut state.shared.app_versions).iter_mut().find(|v| v.app_id == "icon-test" && v.version == 1).unwrap();
         version.definition.assets.clear();
     }
     assert_eq!(core.handle(request(1)).unwrap_err().id.as_deref(), Some("APP_ICON_ASSET_UNDECLARED"));
     {
         let mut state = core.inner.state.lock().unwrap();
-        let version = state.shared.app_versions.iter_mut().find(|v| v.app_id == "icon-test" && v.version == 1).unwrap();
+        let version = std::sync::Arc::make_mut(&mut state.shared.app_versions).iter_mut().find(|v| v.app_id == "icon-test" && v.version == 1).unwrap();
         version.definition.icon = None;
     }
     let reply = serde_json::to_value(core.handle(request(1)).unwrap()).unwrap();
@@ -1036,9 +1036,7 @@ fn failed_relay_has_retry_and_read_permission_rejects_post() {
     assert!(failed, "서버 오류와 다시 받기 원천");
     {
         let mut state = core.inner.state.lock().unwrap();
-        let version = state
-            .shared
-            .app_versions
+        let version = std::sync::Arc::make_mut(&mut state.shared.app_versions)
             .iter_mut()
             .find(|v| v.app_id == "connection-app")
             .unwrap();

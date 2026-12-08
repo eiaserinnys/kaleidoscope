@@ -35,6 +35,7 @@ export function createShellStore(transport: CoreTransport): ShellStore {
   let error: CoreError | null = null;
   let sequence = 0;
   const waiters = new Set<{ sequence: number; resolve: () => void }>();
+  let beforeReady: Extract<CoreEvent, { event: "state.changed" }> | null = null;
   const advance = (next: number) => {
     sequence = Math.max(sequence, next);
     for (const waiter of waiters) if (waiter.sequence <= sequence) waiter.resolve();
@@ -65,6 +66,11 @@ export function createShellStore(transport: CoreTransport): ShellStore {
   };
   const unsubscribe = transport.subscribe((event: CoreEvent) => {
     if (event.event === "state.changed") {
+      const received = !event.app_versions_unchanged ? event.snapshot : snapshot && withVersions(event.snapshot, snapshot);
+      if (!received) {
+        beforeReady = event;
+        return;
+      }
       for (const [windowId, requests] of installConsents) {
         const oldWindow = snapshot?.shared.windows.find((item) => item.id === windowId);
         const nextWindow = event.snapshot.shared.windows.find((item) => item.id === windowId);
@@ -97,7 +103,7 @@ export function createShellStore(transport: CoreTransport): ShellStore {
       for (const previous of snapshot?.shared.windows ?? []) {
         if (!event.snapshot.shared.windows.some((next) => next.id === previous.id)) forgetCommentSession(previous.id);
       }
-      snapshot = shareShellSnapshot(snapshot, event.snapshot);
+      snapshot = shareShellSnapshot(snapshot, received);
       error = null;
       notify();
       advance(event.sequence);
@@ -118,11 +124,15 @@ export function createShellStore(transport: CoreTransport): ShellStore {
 
   const ready = transport.call({ op: "state.get" }).then((reply) => {
     if (reply.op !== "state.get") throw SHELL_STATE_REPLY_INVALID();
-    if (reply.sequence >= sequence) snapshot = shareShellSnapshot(snapshot, reply.snapshot);
+    if (reply.sequence >= sequence) {
+      const newer = beforeReady && beforeReady.sequence > reply.sequence ? beforeReady : null;
+      snapshot = shareShellSnapshot(snapshot, newer ? withVersions(newer.snapshot, reply.snapshot) : reply.snapshot);
+    }
     error = null;
     if (!disposed) stopUiTiming = startUiTiming((inputs, frames) => transport.call({ op: "profiler.report", inputs, frames }), isResponding);
     notify();
-    advance(reply.sequence);
+    advance(Math.max(reply.sequence, beforeReady?.sequence ?? 0));
+    beforeReady = null;
   }).catch((reason: unknown) => {
     error = toCoreError(reason);
     notify();
@@ -201,6 +211,10 @@ export function createShellStore(transport: CoreTransport): ShellStore {
 export function useShellSelector<T>(store: ShellStore, select: (snapshot: ShellSnapshot | null) => T, equal: (a: T, b: T) => boolean = Object.is): T {
   useBlockRenderProbe();
   return useSyncExternalStoreWithSelector(store.subscribe, store.getSnapshot, store.getSnapshot, select, equal);
+}
+
+function withVersions(next: ShellSnapshot, from: ShellSnapshot): ShellSnapshot {
+  return { ...next, shared: { ...next.shared, app_versions: from.shared.app_versions } };
 }
 
 export function shareShellSnapshot(previous: ShellSnapshot | null, next: ShellSnapshot): ShellSnapshot {
