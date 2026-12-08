@@ -181,6 +181,8 @@
 //! # 화면의 상태 저장소
 //! 화면이 보는 상태는 [`ShellSnapshot`] 하나다. 화면은 `state.get` 응답과 `state.changed` 이벤트의
 //! snapshot으로만 저장소를 바꾼다. 명령의 응답은 방금 만든 것의 id를 알 때만 쓴다.
+//! `state.get`은 늘 전체를 준다. `state.changed`는 앱 정의가 그대로면 `app_versions_unchanged`를 참으로 두고
+//! 정의를 비워 보내며, 화면은 직전 정의를 유지한다.
 //! 화면은 응답의 순번으로 그 명령의 결과까지 스냅샷이 왔는지 기다릴 수 있다.
 //! 순번을 받은 응답으로 저장소를 바꾸지는 않는다.
 //! 코어는 공유 상태나 기기 상태를 바꾸는 명령이 성공할 때마다 `state.changed`를 보낸다.
@@ -188,6 +190,7 @@
 //!
 //! # 저장과 동기화 경계
 //! - [`SharedState`]: 앱 레지스트리, 워크스페이스, 데스크톱, 앱 창. 코어가 앱 데이터 폴더의 `state.json`에 둔다.
+//!   앱 정의(`app_versions`)만 같은 폴더의 `app-versions.json`에 따로 두고 바뀐 저장에만 쓴다.
 //!   - 앱과 앱 버전: 오케스트레이터에 연결했으면 오케스트레이터 레지스트리가 정본이고 `state.json`은 그
 //!     캐시다. 코어는 레지스트리의 앱마다 지금 버전 하나만 캐시에 둔다(창은 늘 지금 버전을 그리므로).
 //!     연결하지 않았으면 1판처럼 코어가 정본이다.
@@ -238,6 +241,7 @@
 //! - 개발용 HTTP 다리, 브라우저 하니스, 업데이터 설정이 없는 빌드는 늘 [`UpdateStatus::Unavailable`]이다.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use schemars::JsonSchema;
 use serde::ser::{
@@ -822,11 +826,12 @@ pub struct Grant {
 }
 
 /// 기기 사이에 맞출 상태. 2단계 동기화의 단위다.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "contract.ts")]
 pub struct SharedState {
     pub apps: Vec<App>,
-    pub app_versions: Vec<AppVersion>,
+    /// 앱 정의는 커서 복제본끼리 같이 쓴다. 고칠 때는 `Arc::make_mut`을 쓴다.
+    pub app_versions: Arc<Vec<AppVersion>>,
     pub workspaces: Vec<Workspace>,
     pub desktops: Vec<Desktop>,
     pub windows: Vec<AppWindow>,
@@ -846,6 +851,32 @@ pub struct SharedState {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub app_comments: Option<BTreeMap<String, app_comments::AppCommentAppMeta>>,
+}
+
+impl PartialEq for SharedState {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            apps,
+            app_versions,
+            workspaces,
+            desktops,
+            windows,
+            desktop_shortcuts,
+            desktop_wallpapers,
+            preferences,
+            app_comments,
+        } = self;
+        *apps == other.apps
+            && (Arc::ptr_eq(app_versions, &other.app_versions)
+                || *app_versions == other.app_versions)
+            && *workspaces == other.workspaces
+            && *desktops == other.desktops
+            && *windows == other.windows
+            && *desktop_shortcuts == other.desktop_shortcuts
+            && *desktop_wallpapers == other.desktop_wallpapers
+            && *preferences == other.preferences
+            && *app_comments == other.app_comments
+    }
 }
 
 /// 이 기기에만 두는 상태.
@@ -6924,7 +6955,16 @@ pub enum CoreEvent {
     WindowControl { request: WindowControlRequest },
     /// 공유 상태나 기기 상태, 연결 상태가 바뀌었다. 화면은 저장소를 이 snapshot으로 바꾼다.
     #[serde(rename = "state.changed")]
-    StateChanged { snapshot: ShellSnapshot, #[ts(type = "number")] sequence: u64 },
+    StateChanged {
+        snapshot: ShellSnapshot,
+        #[ts(type = "number")]
+        sequence: u64,
+        /// 참이면 이 구독자가 앞 사건에서 받은 앱 정의가 그대로라 `snapshot.shared.app_versions`를 비워 보낸다.
+        /// 화면은 직전 정의를 유지한다.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        app_versions_unchanged: bool,
+    },
     /// 파일 작업이 성공했다. root는 권한 grant의 절대 경로이며 changes는 grant 기준 상대 경로다.
     #[serde(rename = "files.changed")]
     FilesChanged {

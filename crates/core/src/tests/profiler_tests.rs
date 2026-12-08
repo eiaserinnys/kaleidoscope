@@ -21,7 +21,8 @@ fn profiler_builtin_app_renders_metrics_and_supports_share_view() {
     let definition = snapshot(&core)
         .shared
         .app_versions
-        .into_iter()
+        .iter()
+        .cloned()
         .find(|version| version.app_id == "profiler")
         .unwrap()
         .definition;

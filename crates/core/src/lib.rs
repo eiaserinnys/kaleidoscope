@@ -252,7 +252,7 @@ pub(crate) struct Inner {
     pub(crate) profiler: profiler::Profiler,
     pub(crate) host: Arc<dyn Host>,
     pub(crate) pc_roots: Mutex<Vec<PcRoot>>,
-    pub(crate) listeners: Mutex<Vec<Arc<dyn Fn(&CoreEvent) + Send + Sync>>>,
+    pub(crate) listeners: Mutex<Vec<state_events::Listener>>,
     state_events: state_events::StateEvents,
     pub(crate) server_url: String,
     pub(crate) device_name: String,
@@ -559,6 +559,7 @@ impl Core {
         {
             let state = inner.state.lock().unwrap();
             storage::save_state(&inner.data_dir, &state.shared, &state.device)?;
+            inner.flusher.versions_saved(&state.shared.app_versions);
         }
 
         inner.profiler.span(
@@ -1126,7 +1127,7 @@ impl Core {
             .listeners
             .lock()
             .unwrap()
-            .push(Arc::from(listener));
+            .push(state_events::without_repeated_versions(listener));
     }
 
     pub fn shutdown(&self) {
@@ -1210,7 +1211,7 @@ impl Core {
                 | CoreRequest::WorkspaceDelete { .. }
                 | CoreRequest::WorkspaceCreate { .. }
         );
-        let (reply, _) = self
+        let reply = self
             .apply_state_change_mode(debounced, |state| state_commands::handle(state, request))?;
         if workspace_change {
             conversation_reconcile::workspace_changed(&self.inner);
@@ -1222,7 +1223,7 @@ impl Core {
         &self,
         window_id: &str,
         entries: std::collections::BTreeMap<String, serde_json::Value>,
-    ) -> Result<ShellSnapshot, CoreError> {
+    ) -> Result<(), CoreError> {
         self.apply_state_change_mode(true, |state| {
             state_commands::handle(
                 state,
@@ -1232,7 +1233,7 @@ impl Core {
                 },
             )
         })
-        .map(|(_, snapshot)| snapshot)
+        .map(|_| ())
     }
 
     fn apply_state_change(
@@ -1240,14 +1241,13 @@ impl Core {
         change: impl FnOnce(&mut CoreState) -> Result<CoreReply, CoreError>,
     ) -> Result<CoreReply, CoreError> {
         self.apply_state_change_mode(false, change)
-            .map(|(reply, _)| reply)
     }
 
     fn apply_state_change_mode(
         &self,
         debounced: bool,
         change: impl FnOnce(&mut CoreState) -> Result<CoreReply, CoreError>,
-    ) -> Result<(CoreReply, ShellSnapshot), CoreError> {
+    ) -> Result<CoreReply, CoreError> {
         let (reply, event) = state_commit::commit(
             &self.inner,
             state_commit::ChangeOrigin::Local { debounced },
@@ -1255,7 +1255,7 @@ impl Core {
         )?;
         let event = event.expect("로컬 변경은 항상 상태 이벤트를 만든다");
         self.inner.emit_state(&event);
-        Ok((reply, event.into_snapshot()))
+        Ok(reply)
     }
 
     fn pick_folder(&self, window_id: &str, permission: &str) -> Result<CoreReply, CoreError> {

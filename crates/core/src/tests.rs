@@ -48,6 +48,7 @@ mod share_capture_tests;
 mod source_stream_tests;
 mod shared_state_recovery_tests;
 mod startup_readiness_tests;
+mod state_slim_tests;
 mod shell_actions_tests;
 mod shell_import_tests;
 mod store_allow_tests;
@@ -411,7 +412,7 @@ fn store_moved_builtin_cache_is_removed_without_closing_windows() {
     window.app_version = 3;
     window.state.insert("asset".into(), json!("ETH"));
     state.shared.apps.push(app.clone());
-    state.shared.app_versions.push(version.clone());
+    std::sync::Arc::make_mut(&mut state.shared.app_versions).push(version.clone());
     state.shared.windows.push(window.clone());
     state.device.pc_access.push(kaleidoscope_contract::PcAccess {
         app_id: "market".into(), permission: "test".into(), granted_at: "now".into(),
@@ -429,7 +430,7 @@ fn store_moved_builtin_cache_is_removed_without_closing_windows() {
     });
     app.installed_version = Some(3);
     state.shared.apps.push(app.clone());
-    state.shared.app_versions.push(version.clone());
+    std::sync::Arc::make_mut(&mut state.shared.app_versions).push(version.clone());
     crate::app_commands::ensure_builtin(&mut state);
     assert!(state.shared.apps.contains(&app));
     assert!(state.shared.app_versions.contains(&version));
@@ -451,9 +452,7 @@ fn store_builtin_version_10_upgrades_saved_v7_definition_and_open_window() {
         .unwrap()
         .current_version = 7;
     {
-        let version = state
-            .shared
-            .app_versions
+        let version = std::sync::Arc::make_mut(&mut state.shared.app_versions)
             .iter_mut()
             .find(|item| item.app_id == "store")
             .unwrap();
@@ -566,12 +565,10 @@ fn retired_builtin_slackbot_is_removed_independently_of_md_viewer() {
     window.id = "retired-slackbot-window".into();
     window.app_id = "slackbot".into();
     state.shared.apps.retain(|app| app.id != "slackbot");
-    state
-        .shared
-        .app_versions
+    std::sync::Arc::make_mut(&mut state.shared.app_versions)
         .retain(|version| version.app_id != "slackbot");
     state.shared.apps.push(app);
-    state.shared.app_versions.push(version);
+    std::sync::Arc::make_mut(&mut state.shared.app_versions).push(version);
     state.shared.windows.push(window.clone());
     state
         .device
@@ -786,11 +783,9 @@ fn builtin_md_editor_v3_window_migrates_current_file_on_restart() {
             .find(|app| app.id == "md-editor")
             .unwrap();
         app.current_version = 3;
-        state
-            .shared
-            .app_versions
+        std::sync::Arc::make_mut(&mut state.shared.app_versions)
             .retain(|version| version.app_id != "md-editor");
-        state.shared.app_versions.push(AppVersion {
+        std::sync::Arc::make_mut(&mut state.shared.app_versions).push(AppVersion {
             app_id: "md-editor".into(),
             version: 3,
             definition: old_definition,

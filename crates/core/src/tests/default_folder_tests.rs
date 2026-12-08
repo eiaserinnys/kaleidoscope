@@ -9,9 +9,7 @@ fn command(core: &Core, op: &str, window: &str) -> Value {
 
 fn enable_default(core: &Core, folder: &str, access: &str) {
     let mut state = core.inner.state.lock().unwrap();
-    let version = state
-        .shared
-        .app_versions
+    let version = std::sync::Arc::make_mut(&mut state.shared.app_versions)
         .iter_mut()
         .find(|v| v.app_id == "test-md-editor")
         .unwrap();
@@ -155,9 +153,7 @@ fn default_grant_survives_restart_and_allows_client_file_open() {
     let first = open_window(&core, &desktop, "client-folder");
     {
         let mut state = core.inner.state.lock().unwrap();
-        let version = state
-            .shared
-            .app_versions
+        let version = std::sync::Arc::make_mut(&mut state.shared.app_versions)
             .iter_mut()
             .find(|v| v.app_id == "client-folder")
             .unwrap();
@@ -172,9 +168,7 @@ fn default_grant_survives_restart_and_allows_client_file_open() {
     let next = open_window(&core, &desktop, "client-folder");
     {
         let mut state = core.inner.state.lock().unwrap();
-        let version = state
-            .shared
-            .app_versions
+        let version = std::sync::Arc::make_mut(&mut state.shared.app_versions)
             .iter_mut()
             .find(|v| v.app_id == "client-folder")
             .unwrap();

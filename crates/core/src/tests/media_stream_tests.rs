@@ -396,9 +396,7 @@ fn folder_authorization_and_stream_lifetime() {
     );
     {
         let mut state = core.inner.state.lock().unwrap();
-        let app = state
-            .shared
-            .app_versions
+        let app = std::sync::Arc::make_mut(&mut state.shared.app_versions)
             .iter_mut()
             .find(|app| app.app_id == "media-test")
             .unwrap();

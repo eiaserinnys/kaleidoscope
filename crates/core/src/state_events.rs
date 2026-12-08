@@ -1,5 +1,5 @@
 //! 상태 스냅샷의 생성 순서와 화면 전달 순서를 맞춘다.
-use kaleidoscope_contract::{CoreEvent, ShellSnapshot};
+use kaleidoscope_contract::{AppVersion, CoreEvent, ShellSnapshot};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,14 +10,34 @@ pub(crate) struct StateEvent {
     event: Arc<CoreEvent>,
 }
 
-impl StateEvent {
-    pub(crate) fn into_snapshot(self) -> ShellSnapshot {
-        let event = Arc::try_unwrap(self.event).unwrap_or_else(|event| (*event).clone());
-        let CoreEvent::StateChanged { snapshot, .. } = event else {
-            unreachable!()
+pub(crate) type Listener = Arc<dyn Fn(&CoreEvent) + Send + Sync>;
+
+/// 구독자마다 마지막으로 실어 보낸 앱 정의를 기억해, 그대로면 상태 사건에서 뺀다.
+/// 보내기 직전에 정하므로 합치거나 버린 사건이 있어도 구독자는 새 정의를 받는다.
+pub(crate) fn without_repeated_versions(
+    listener: Box<dyn Fn(&CoreEvent) + Send + Sync>,
+) -> Listener {
+    let sent = Mutex::new(None::<Arc<Vec<AppVersion>>>);
+    Arc::new(move |event: &CoreEvent| {
+        let CoreEvent::StateChanged {
+            snapshot, sequence, ..
+        } = event
+        else {
+            return listener(event);
         };
-        snapshot
-    }
+        let versions = &snapshot.shared.app_versions;
+        let previous = sent.lock().unwrap().replace(Arc::clone(versions));
+        if !previous.is_some_and(|previous| Arc::ptr_eq(&previous, versions)) {
+            return listener(event);
+        }
+        let mut snapshot = snapshot.clone();
+        snapshot.shared.app_versions = Default::default();
+        listener(&CoreEvent::StateChanged {
+            snapshot,
+            sequence: *sequence,
+            app_versions_unchanged: true,
+        })
+    })
 }
 
 #[derive(Default)]
@@ -44,7 +64,11 @@ impl StateEvents {
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
         StateEvent {
             sequence,
-            event: Arc::new(CoreEvent::StateChanged { snapshot, sequence }),
+            event: Arc::new(CoreEvent::StateChanged {
+                snapshot,
+                sequence,
+                app_versions_unchanged: false,
+            }),
         }
     }
 
