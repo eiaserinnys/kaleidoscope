@@ -190,7 +190,11 @@ fn event_connection_reports_builtin_registration_send_failure() {
     let address = listener.local_addr().unwrap();
     drop(listener);
     let result =
-        HttpRegistryClient::new().open_events(&format!("http://{address}"), "secret-token");
+        HttpRegistryClient::new().open_events(
+        &format!("http://{address}"),
+        "secret-token",
+        &Default::default(),
+    );
     match result {
         Err(RegistryError::Validation(error)) => {
             assert_eq!(
@@ -252,7 +256,11 @@ fn events_send_supported_header() {
         String::from_utf8(bytes[..size].to_vec()).unwrap()
     });
     HttpRegistryClient::new()
-        .open_events(&format!("http://{addr}"), "token")
+        .open_events(
+            &format!("http://{addr}"),
+            "token",
+            &[("app-one".to_string(), "0123456789abcdef".to_string())].into(),
+        )
         .unwrap();
     let request = worker.join().unwrap().to_lowercase();
     let header = request
@@ -265,6 +273,10 @@ fn events_send_supported_header() {
     assert_eq!(supported.modules.get("storage"), Some(&3));
     assert_eq!(supported.modules.get("agent"), Some(&5));
     assert!(request.contains(&format!("{REGISTRY_HEADER}: {REGISTRY_VERSION}")));
+    assert!(request.contains(&format!(
+        "{}: {{\"app-one\":\"0123456789abcdef\"}}",
+        kaleidoscope_contract::registry::FINGERPRINTS_HEADER
+    )));
 }
 
 #[test]

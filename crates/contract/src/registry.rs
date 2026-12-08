@@ -35,7 +35,7 @@
 //! |---|---|---|---|---|
 //! | `POST /api/pair/start` | 없음 | [`PairStartRequest`] | 200 [`PairStartReply`] | 429 승인 대기 중인 연결이 너무 많음 |
 //! | `POST /api/pair/poll` | 없음(`device_code`가 비밀) | [`PairPollRequest`] | 200 [`PairPollReply`] | 404 없거나 만료됨 |
-//! | `GET /api/device/events` | `Authorization: Bearer <기기 토큰>`, [`SUPPORTED_HEADER`] | 없음 | 200 `text/event-stream` | 401 토큰 거부 |
+//! | `GET /api/device/events` | `Authorization: Bearer <기기 토큰>`, [`SUPPORTED_HEADER`], [`FINGERPRINTS_HEADER`] | 없음 | 200 `text/event-stream` | 401 토큰 거부 |
 //! | `POST /api/device/apps` | 같음 | [`DeviceUploadRequest`] | 200 [`RegistryApp`] | 400 검사 실패, 401 |
 //! | `PUT /api/device/layout` | 같음 | [`DeviceLayout`] | 200 `{}` | 400 형식, 401 |
 //! | `POST /api/device/layout/changes` | 같음 | [`LayoutChanges`] | 200 [`LayoutChanges`] | 400 형식이나 창 상태가 너무 큼, 401, 413 |
@@ -105,6 +105,14 @@
 //!   수 없는 쉘이라 받지 못한 연결된 기기」를 적는다. 에이전트가 디렉터에게 쉘을 새로 깔라고 말할 수 있게.
 //! - 코어도 스트림 줄을 읽을 때 앱 정의를 앱마다 따로 읽고 검사해, 그릴 수 없는 앱 하나 때문에 이벤트 전체를
 //!   버리지 않는다(그 앱만 넘긴다). 서버가 거르지 못한 경우를 위한 것이다.
+//!
+//! # 가진 앱은 다시 보내지 않기
+//! - 서버는 기기에 보내는 `apps.snapshot`과 `app.published`의 앱마다 [`RegistryApp::fingerprint`]를 싣는다. 그 기기에
+//!   보낼 `app`과 `version`의 직렬화 바이트로 만든 값이라 서버를 다시 띄워도 같다.
+//! - 코어는 받아들여 캐시에 둔 앱의 지문을 기억하고, `GET /api/device/events`에 [`FINGERPRINTS_HEADER`]로
+//!   앱 id → 지문 JSON 한 줄을 보낸다. 값이 [`FINGERPRINTS_HEADER_MAX_BYTES`]를 넘으면 보내지 않는다.
+//! - 서버는 `apps.snapshot`의 `apps`에서 지문이 같은 앱을 뺀다. `deleted`는 그대로 보낸다. 헤더가 없거나 읽을 수
+//!   없으면 모두 보낸다.
 //!
 //! # 배치 보고
 //! 에이전트가 「지금 펼친 데스크톱에 어떤 창이 무엇을 보고 있는지」를 MCP로 읽을 수 있게, 연결한 코어는
@@ -301,6 +309,10 @@ pub const HEALTH_PATH: &str = "/api/health";
 pub const SUPPORTED_HEADER: &str = "x-kaleidoscope-supported";
 /// 코어가 이벤트 스트림을 열 때 자기가 아는 레지스트리 판(정수)을 싣는 헤더. 6 이상이면 배치를 동기화한다.
 pub const REGISTRY_HEADER: &str = "x-kaleidoscope-registry";
+/// 코어가 이벤트 스트림을 열 때 이미 가진 앱의 지문(앱 id → [`RegistryApp::fingerprint`] JSON 객체)을 싣는 헤더.
+pub const FINGERPRINTS_HEADER: &str = "x-kaleidoscope-app-fingerprints";
+/// [`FINGERPRINTS_HEADER`] 값의 최대 바이트.
+pub const FINGERPRINTS_HEADER_MAX_BYTES: usize = 4096;
 /// 기기 토큰을 쓴 MCP 호출의 작업 기본값.
 pub const WORKSPACE_HEADER: &str = "x-kaleidoscope-workspace";
 /// 이 빌드가 아는 레지스트리 판.
@@ -419,6 +431,9 @@ pub struct DeviceUploadRequest {
 pub struct RegistryApp {
     pub app: App,
     pub version: AppVersion,
+    /// 기기 이벤트 스트림에서만 싣는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
 }
 
 /// 코어가 알리는 이 기기의 배치. 「배치 보고」 절.

@@ -103,7 +103,13 @@ pub(crate) fn app_for_client(mut app: RegistryApp, supported: Option<&Supported>
         app.version.definition.worker = None;
         app.version.definition.requires.modules.remove("worker");
     }
+    app.fingerprint = Some(app_fingerprint(&app));
     app
+}
+
+fn app_fingerprint(app: &RegistryApp) -> String {
+    let bytes = serde_json::to_vec(&(&app.app, &app.version)).expect("레지스트리 앱 직렬화");
+    sha256_hex(&bytes)[..16].to_owned()
 }
 
 fn renders_requirements(
@@ -142,6 +148,7 @@ struct Inner {
     collection_devices: Mutex<HashSet<String>>,
     device_workspaces: Mutex<HashMap<String, HashSet<String>>>,
     pairings: AsyncMutex<HashMap<String, Pairing>>,
+    relay_client: std::sync::OnceLock<reqwest::Client>,
     mcp_token: String,
     db_path: Option<PathBuf>,
     workers: worker::WorkerState,
@@ -240,6 +247,7 @@ impl AppState {
             collection_devices: Mutex::new(HashSet::new()),
             device_workspaces: Mutex::new(device_workspaces),
             pairings: AsyncMutex::new(HashMap::new()),
+            relay_client: Default::default(),
             mcp_token,
             db_path,
             workers: worker::WorkerState::default(),
@@ -441,6 +449,7 @@ impl AppState {
                     current_version,
                     created_at,
                     updated_at,
+                    fingerprint: None,
                 },
                 version: AppVersion {
                     app_id: id,
@@ -448,6 +457,7 @@ impl AppState {
                     definition,
                     created_at: version_created_at,
                 },
+                fingerprint: None,
             });
         }
         Ok(apps)
@@ -501,6 +511,7 @@ impl AppState {
                 current_version,
                 created_at,
                 updated_at,
+                fingerprint: None,
             },
             version: AppVersion {
                 app_id: id,
@@ -508,6 +519,7 @@ impl AppState {
                 definition,
                 created_at: version_created_at,
             },
+            fingerprint: None,
         }))
     }
 

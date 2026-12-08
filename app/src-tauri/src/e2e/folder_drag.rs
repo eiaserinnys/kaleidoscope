@@ -77,7 +77,7 @@ pub(super) fn external_drop_guard(
     let root = "document.querySelector('[data-testid=\\\"app-window-file-drop-fixture\\\"]')";
     ui::wait_dom(
         app,
-        &format!("return {root}?.textContent.includes('준비됨');"),
+        &format!("return !!{root}?.textContent.includes('준비됨');"),
         "file drop client ready",
     )?;
     let result = ui::evaluate(
@@ -102,7 +102,7 @@ pub(super) fn external_drop_guard(
     }
     ui::wait_dom(
         app,
-        &format!("return {root}?.textContent.includes('test.txt:97,98,99');"),
+        &format!("return !!{root}?.textContent.includes('test.txt:97,98,99');"),
         "file drop bytes",
     )?;
     record(

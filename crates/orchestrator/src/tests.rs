@@ -815,6 +815,99 @@ async fn event_stream_snapshot_filters_apps_by_supported_header() {
     assert!(state.0.connections.lock().unwrap().contains_key(&old_id));
 }
 
+pub(super) async fn connect_snapshot(
+    state: &AppState,
+    token: &str,
+    supported: &kaleidoscope_contract::Supported,
+    held: Option<&Value>,
+) -> Value {
+    let mut request = request("GET", "/api/device/events", Some(token), Body::empty());
+    request.headers_mut().insert(
+        registry::SUPPORTED_HEADER,
+        serde_json::to_string(supported).unwrap().parse().unwrap(),
+    );
+    if let Some(held) = held {
+        request.headers_mut().insert(
+            registry::FINGERPRINTS_HEADER,
+            held.to_string().parse().unwrap(),
+        );
+    }
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    next_device_event(&mut response.into_body().into_data_stream()).await
+}
+
+pub(super) fn snapshot_ids(snapshot: &Value) -> Vec<&str> {
+    snapshot["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|app| app["app"]["id"].as_str().unwrap())
+        .collect()
+}
+
+pub(super) fn held_fingerprints(snapshot: &Value) -> Value {
+    snapshot["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|app| {
+            let id = app["app"]["id"].as_str().unwrap().to_string();
+            (id, app["fingerprint"].clone())
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+#[tokio::test]
+async fn event_stream_snapshot_omits_apps_the_device_already_holds() {
+    let supported = kaleidoscope_contract::Supported::current();
+    let state = AppState::in_memory("secret");
+    state.publish_app(LEGACY_APP, "agent", false, None).unwrap();
+    state
+        .publish_app(&test_definition(BROWSER), "agent", false, None)
+        .unwrap();
+    let mut removed: Value = serde_json::from_str(LEGACY_APP).unwrap();
+    removed["id"] = json!("removed-app");
+    state
+        .publish_app(&removed.to_string(), "agent", false, None)
+        .unwrap();
+    state.delete_app("removed-app", None, None, false).unwrap();
+    let (_, token) = make_device(&state);
+
+    let first = connect_snapshot(&state, &token, &supported, None).await;
+    assert_eq!(snapshot_ids(&first).len(), 2, "{first}");
+    for app in first["apps"].as_array().unwrap() {
+        assert_eq!(app["fingerprint"].as_str().map(str::len), Some(16), "{app}");
+    }
+    assert_eq!(first["deleted"], json!(["removed-app"]));
+
+    let held = held_fingerprints(&first);
+    let second = connect_snapshot(&state, &token, &supported, Some(&held)).await;
+    assert_eq!(second["apps"], json!([]));
+    assert_eq!(second["deleted"], first["deleted"]);
+}
+
+#[tokio::test]
+async fn event_stream_snapshot_sends_only_the_app_with_a_new_version() {
+    let supported = kaleidoscope_contract::Supported::current();
+    let state = AppState::in_memory("secret");
+    state.publish_app(LEGACY_APP, "agent", false, None).unwrap();
+    state
+        .publish_app(&test_definition(BROWSER), "agent", false, None)
+        .unwrap();
+    let (_, token) = make_device(&state);
+    let held = held_fingerprints(&connect_snapshot(&state, &token, &supported, None).await);
+
+    let mut changed: Value = serde_json::from_str(LEGACY_APP).unwrap();
+    changed["name"] = json!("새 판");
+    let (changed, _) = state
+        .publish_app(&changed.to_string(), "agent", false, None)
+        .unwrap();
+
+    let next = connect_snapshot(&state, &token, &supported, Some(&held)).await;
+    assert_eq!(snapshot_ids(&next), [changed.app.id.as_str()]);
+}
+
 #[tokio::test]
 async fn legacy_stream_does_not_receive_unrenderable_publish_or_open_events() {
     let state = AppState::in_memory("secret");

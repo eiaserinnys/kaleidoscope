@@ -1072,3 +1072,23 @@ async fn legacy_client_receives_sanitized_app_and_original_is_preserved() {
         .worker
         .is_some());
 }
+
+#[tokio::test]
+async fn worker_app_fingerprint_follows_the_worker_support_of_the_device() {
+    use super::tests::{connect_snapshot, held_fingerprints, snapshot_ids};
+
+    let (state, account) = setup(CODE);
+    state.lock_db().unwrap().execute("INSERT INTO devices(id,name,account_id,token_sha256,created_at) VALUES(?1,?1,?2,?3,'now')", params!["device-a",account,sha256_hex(b"token")]).unwrap();
+    let current = Supported::current();
+    let mut without_worker = current.clone();
+    without_worker.modules.remove("worker");
+
+    let first = connect_snapshot(&state, "token", &without_worker, None).await;
+    let held = held_fingerprints(&first);
+    let same = connect_snapshot(&state, "token", &without_worker, Some(&held)).await;
+    assert_eq!(same["apps"], json!([]));
+
+    let upgraded = connect_snapshot(&state, "token", &current, Some(&held)).await;
+    assert_eq!(snapshot_ids(&upgraded), ["worker-test"]);
+    assert_ne!(held_fingerprints(&upgraded), held);
+}

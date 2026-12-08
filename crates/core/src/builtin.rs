@@ -45,6 +45,7 @@ pub fn builtin_apps() -> Vec<RegistryApp> {
                     current_version: identity.version,
                     created_at: date.clone(),
                     updated_at: date.clone(),
+                    fingerprint: None,
                 },
                 version: AppVersion {
                     app_id: identity.id.into(),
@@ -52,6 +53,7 @@ pub fn builtin_apps() -> Vec<RegistryApp> {
                     definition,
                     created_at: date,
                 },
+                fingerprint: None,
             }
         })
         .collect()

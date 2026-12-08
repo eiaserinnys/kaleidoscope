@@ -595,6 +595,10 @@ pub struct App {
     pub current_version: u32,
     pub created_at: String,
     pub updated_at: String,
+    /// 코어가 캐시에 둔 내용의 서버 지문. [`registry::FINGERPRINTS_HEADER`]로 되돌려 보낸다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fingerprint: Option<String>,
 }
 
 /// 앱 버전. 한 번 저장하면 바뀌지 않는다. 번호는 앱마다 1부터 1씩 는다.

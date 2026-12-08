@@ -72,7 +72,11 @@ name: string,
 /**
  * 지금 쓰는 버전 번호.
  */
-current_version: number, created_at: string, updated_at: string, };
+current_version: number, created_at: string, updated_at: string, 
+/**
+ * 코어가 캐시에 둔 내용의 서버 지문. [`registry::FINGERPRINTS_HEADER`]로 되돌려 보낸다.
+ */
+fingerprint?: string, };
 
 export type AppBadge = number | ExprRef;
 

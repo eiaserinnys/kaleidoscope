@@ -26,6 +26,7 @@ use crate::storage::LinkFile;
 use crate::{Core, CoreConfig, CoreError, Host};
 
 mod app_comments_tests;
+mod app_fingerprint_tests;
 mod app_icon_media_tests;
 mod default_folder_tests;
 mod client_blobs_tests;
@@ -373,7 +374,7 @@ fn store_install_restores_window_whose_app_cache_was_removed() {
         window.app_version = 3;
         window.state.insert("asset".into(), json!("ETH"));
         state.shared.windows.push(window);
-        RegistryApp { app, version }
+        RegistryApp { app, version, fingerprint: None }
     };
     let (tx, rx) = mpsc::channel();
     core.subscribe(Box::new(move |event| {
@@ -2235,6 +2236,7 @@ struct FakeRegistryClient {
     share_delete_pause: Mutex<Option<mpsc::Receiver<()>>>,
     layout_change_pause: Mutex<Option<mpsc::Receiver<()>>>,
     open_calls: AtomicUsize,
+    open_fingerprints: Mutex<Vec<BTreeMap<String, String>>>,
     connection_requests: Mutex<Vec<kaleidoscope_contract::registry::ConnectionRequest>>,
     connection_replies: Mutex<BTreeMap<String, kaleidoscope_contract::registry::ConnectionReply>>,
     connection_pause: Mutex<Option<mpsc::Receiver<()>>>,
@@ -2635,8 +2637,13 @@ impl RegistryClient for FakeRegistryClient {
         &self,
         _server_url: &str,
         _token: &str,
+        fingerprints: &BTreeMap<String, String>,
     ) -> Result<Box<dyn BufRead + Send>, RegistryError> {
         self.open_calls.fetch_add(1, Ordering::SeqCst);
+        self.open_fingerprints
+            .lock()
+            .unwrap()
+            .push(fingerprints.clone());
         match self.streams.lock().unwrap().pop_front() {
             Some(Ok(events)) => {
                 let mut body = Vec::new();
@@ -2869,6 +2876,7 @@ fn registry_app(version: u32, definition_json: &str) -> RegistryApp {
             current_version: version,
             created_at: "2026-10-29T00:00:00Z".into(),
             updated_at: "2026-10-29T00:00:00Z".into(),
+            fingerprint: None,
         },
         version: AppVersion {
             app_id: parsed.id.clone(),
@@ -2876,6 +2884,7 @@ fn registry_app(version: u32, definition_json: &str) -> RegistryApp {
             definition: parsed,
             created_at: "2026-10-29T00:00:00Z".into(),
         },
+        fingerprint: None,
     }
 }
 

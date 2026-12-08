@@ -145,15 +145,21 @@ impl AppState {
         let timeout_host = host.clone();
         let body_present = request.body.is_some();
         let body = request.body;
-        let client = reqwest::Client::builder()
-            .redirect(Policy::none())
-            .build()
-            .map_err(|_| {
-                (
-                    StatusCode::BAD_GATEWAY,
-                    errors::CONN_RELAY_CLIENT_FAILED(&connection_name),
-                )
-            })?;
+        let client = match self.0.relay_client.get() {
+            Some(client) => client,
+            None => {
+                let built = reqwest::Client::builder()
+                    .redirect(Policy::none())
+                    .build()
+                    .map_err(|_| {
+                        (
+                            StatusCode::BAD_GATEWAY,
+                            errors::CONN_RELAY_CLIENT_FAILED(&connection_name),
+                        )
+                    })?;
+                self.0.relay_client.get_or_init(|| built)
+            }
+        };
         let mut outgoing = client.request(method, url);
         for (name, value) in &connection.headers {
             let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| {

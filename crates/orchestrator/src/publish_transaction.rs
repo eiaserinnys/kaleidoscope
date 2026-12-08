@@ -196,6 +196,7 @@ pub(super) fn published_app(
             current_version: version,
             created_at,
             updated_at,
+            fingerprint: None,
             origin: installation.as_ref().map(|item| item.origin.clone()),
             installed_version: installation.and_then(|item| item.installed_version),
         },
@@ -205,6 +206,7 @@ pub(super) fn published_app(
             definition: definition.clone(),
             created_at: version_created_at,
         },
+        fingerprint: None,
     })
 }
 
