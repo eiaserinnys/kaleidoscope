@@ -351,7 +351,12 @@ async fn device_events(State(state): State<AppState>, headers: HeaderMap) -> Res
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(0);
-    match state.stream_with_registry(device.0, supported, registry_version) {
+    let held = headers
+        .get(registry::FINGERPRINTS_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| serde_json::from_str(value).ok())
+        .unwrap_or_default();
+    match state.stream_with_fingerprints(device.0, supported, registry_version, held) {
         Ok(stream) => (StatusCode::OK, Sse::new(stream)).into_response(),
         Err(error) => error_response(StatusCode::INTERNAL_SERVER_ERROR, error),
     }

@@ -1,4 +1,5 @@
 // 기존 레지스트리 HTTP 계약과 오류 처리를 한곳에서 유지한다. 후속 작업에서 요청별로 분리한다.
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -12,8 +13,9 @@ use kaleidoscope_contract::registry::{
     device_connection_request_path, ConnectionReply, ConnectionRequest, DeviceEvent, DeviceLayout,
     DeviceUploadRequest, LayoutChanges, PairPollReply, PairPollRequest, PairStartReply,
     PairStartRequest, RegistryApp, ShareUpload, DEVICE_APPS_PATH, DEVICE_EVENTS_PATH,
-    DEVICE_LAYOUT_CHANGES_PATH, DEVICE_LAYOUT_PATH, DEVICE_SHARES_PATH, PAIR_POLL_PATH,
-    PAIR_START_PATH, REGISTRY_HEADER, REGISTRY_VERSION,
+    DEVICE_LAYOUT_CHANGES_PATH, DEVICE_LAYOUT_PATH, DEVICE_SHARES_PATH, FINGERPRINTS_HEADER,
+    FINGERPRINTS_HEADER_MAX_BYTES, PAIR_POLL_PATH, PAIR_START_PATH, REGISTRY_HEADER,
+    REGISTRY_VERSION,
 };
 use kaleidoscope_contract::{errors, CoreError};
 
@@ -414,6 +416,7 @@ pub(crate) trait RegistryClient: Send + Sync + 'static {
         &self,
         server_url: &str,
         token: &str,
+        fingerprints: &BTreeMap<String, String>,
     ) -> Result<Box<dyn BufRead + Send>, RegistryError>;
 }
 
@@ -1148,6 +1151,7 @@ impl RegistryClient for HttpRegistryClient {
         &self,
         server_url: &str,
         token: &str,
+        fingerprints: &BTreeMap<String, String>,
     ) -> Result<Box<dyn BufRead + Send>, RegistryError> {
         let registration = self
             .requests()
@@ -1168,7 +1172,7 @@ impl RegistryClient for HttpRegistryClient {
             let body = registration.bytes().unwrap_or_default();
             check_status(status, &body, &host).map_err(registration_failure)?;
         }
-        let response = self
+        let mut request = self
             .events()?
             .get(format!("{server_url}{DEVICE_EVENTS_PATH}"))
             .header(REGISTRY_HEADER, REGISTRY_VERSION.to_string())
@@ -1176,8 +1180,12 @@ impl RegistryClient for HttpRegistryClient {
                 kaleidoscope_contract::registry::SUPPORTED_HEADER,
                 serde_json::to_string(&crate::supported()).expect("supported 직렬화"),
             )
-            .bearer_auth(token)
-            .send_registry()?;
+            .bearer_auth(token);
+        let held = serde_json::to_string(fingerprints).expect("앱 지문 직렬화");
+        if !fingerprints.is_empty() && held.len() <= FINGERPRINTS_HEADER_MAX_BYTES {
+            request = request.header(FINGERPRINTS_HEADER, held);
+        }
+        let response = request.send_registry()?;
         let host = response_host(&response);
         check_status(response.status(), &[], &host)?;
         Ok(Box::new(BufReader::new(response)))

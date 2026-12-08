@@ -60,6 +60,7 @@ fn import_definition(state: &mut CoreState, definition: AppDefinition) -> CoreRe
             .map(|app| app.created_at.clone())
             .unwrap_or_else(|| now.clone()),
         updated_at: now.clone(),
+        fingerprint: None,
     };
     let version = AppVersion {
         app_id: definition.id.clone(),
@@ -74,13 +75,27 @@ fn import_definition(state: &mut CoreState, definition: AppDefinition) -> CoreRe
     }
 }
 
-pub(crate) fn import_registry(state: &mut CoreState, received: RegistryApp) -> bool {
+pub(crate) fn cached_fingerprints(shared: &SharedState) -> BTreeMap<String, String> {
+    shared
+        .apps
+        .iter()
+        .filter(|app| {
+            shared.app_versions.iter().any(|version| {
+                version.app_id == app.id && version.version == app.current_version
+            })
+        })
+        .filter_map(|app| Some((app.id.clone(), app.fingerprint.clone()?)))
+        .collect()
+}
+
+pub(crate) fn import_registry(state: &mut CoreState, mut received: RegistryApp) -> bool {
     if kaleidoscope_contract::builtin::is_builtin(&received.app.id) {
         return false;
     }
     if !crate::supported().renders_app(&received.version.definition) {
         return false;
     }
+    received.app.fingerprint = received.fingerprint.take();
     if state.shared.app_versions.iter().any(|version| {
             version.app_id == received.app.id
                 && version.version == received.app.current_version
@@ -88,7 +103,9 @@ pub(crate) fn import_registry(state: &mut CoreState, received: RegistryApp) -> b
         })
     {
         if let Some(current) = state.shared.apps.iter_mut().find(|app| app.id == received.app.id && app.current_version == received.app.current_version) {
-            if *current == received.app { return false; }
+            let mut unchanged = received.app.clone();
+            unchanged.fingerprint = unchanged.fingerprint.or_else(|| current.fingerprint.clone());
+            if *current == unchanged { return false; }
             *current = received.app;
             return true;
         }

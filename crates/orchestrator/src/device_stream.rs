@@ -13,11 +13,25 @@ impl AppState {
         self.stream_with_registry(device_id, supported, 0)
     }
 
+    #[cfg(test)]
     pub(super) fn stream_with_registry(
         &self,
         device_id: String,
         supported: Option<kaleidoscope_contract::Supported>,
         registry_version: u32,
+    ) -> Result<
+        impl Stream<Item = Result<Event, std::convert::Infallible>> + Send + 'static,
+        CoreError,
+    > {
+        self.stream_with_fingerprints(device_id, supported, registry_version, Default::default())
+    }
+
+    pub(super) fn stream_with_fingerprints(
+        &self,
+        device_id: String,
+        supported: Option<kaleidoscope_contract::Supported>,
+        registry_version: u32,
+        held: std::collections::BTreeMap<String, String>,
     ) -> Result<
         impl Stream<Item = Result<Event, std::convert::Infallible>> + Send + 'static,
         CoreError,
@@ -65,6 +79,7 @@ impl AppState {
                 .into_iter()
                 .filter(|app| renders_definition_on(supported.as_ref(), &app.version.definition))
                 .map(|app| app_for_client(app, supported.as_ref()))
+                .filter(|app| held.get(&app.app.id) != app.fingerprint.as_ref())
                 .collect(),
             deleted: self.deleted_app_ids()?,
         };

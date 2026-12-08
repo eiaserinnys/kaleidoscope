@@ -190,6 +190,7 @@ fn repair_windows_for_skipped_versions(
                     app.name = replacement.definition.name.clone();
                     app.current_version = replacement.version;
                     app.updated_at = replacement.created_at;
+                    app.fingerprint = None;
                 }
             }
         }

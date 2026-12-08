@@ -393,7 +393,11 @@ fn run_stream(inner: Arc<Inner>, generation: u64, file: LinkFile) {
         if !is_current(&inner, generation) {
             return;
         }
-        let stream = inner.registry.open_events(&file.server_url, &file.token);
+        let fingerprints =
+            app_commands::cached_fingerprints(&inner.state.lock().unwrap().shared);
+        let stream = inner
+            .registry
+            .open_events(&file.server_url, &file.token, &fingerprints);
         let mut reader = match stream {
             Ok(reader) => reader,
             Err(RegistryError::Unauthorized) => {
