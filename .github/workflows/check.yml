@@ -354,6 +354,13 @@ jobs:
               return width, height, step, channels, line
 
 
+          def is_blank_bmp(path):
+              """BMP의 모든 화소가 한 색이면 참이다. 줄 끝 채움 바이트는 보지 않는다."""
+              width, height, step, _, line = read_bmp(path)
+              expected = line(0)[:step] * width
+              return all(line(y) == expected for y in range(height))
+
+
           def scene_rect(path):
               """검은 바탕 위에 그려진 앱 장면의 경계를 찾는다.
 
@@ -484,28 +491,28 @@ jobs:
           CRASH_DIR = pathlib.Path.home() / "Library" / "Logs" / "DiagnosticReports"
 
 
+          def is_app_report(name):
+              """앱 본체(kaleidoscope-...)의 크래시 리포트 파일 이름인지 본다. 시스템 확장(KaleidoscopePoster-...)은 아니다."""
+              return name.endswith(".ips") and name.startswith("kaleidoscope-")
+
+
           def crash_reports():
               """이 기기에서 방금 난 앱 크래시 리포트 파일 이름을 모은다."""
               if not CRASH_DIR.is_dir():
                   return set()
-              return {
-                  path.name
-                  for path in CRASH_DIR.iterdir()
-                  if path.suffix == ".ips" and "kaleidoscope" in path.name.lower()
-              }
+              return {path.name for path in CRASH_DIR.iterdir() if is_app_report(path.name)}
 
 
-          def capture(device, filename):
-              _, name, udid, runtime = device
-              before_reports = crash_reports()
-              run("xcrun", "simctl", "boot", udid, check=False)
-              run("xcrun", "simctl", "bootstatus", udid, "-b")
-              run("xcrun", "simctl", "install", udid, APP)
-              run("xcrun", "simctl", "launch", udid, BUNDLE_ID)
-              time.sleep(25)
-              listing = run("xcrun", "simctl", "spawn", udid, "launchctl", "list", check=False).stdout
-              logs = run("xcrun", "simctl", "spawn", udid, "log", "show", "--last", "5m", "--style", "compact",
+          def app_log(udid):
+              return run("xcrun", "simctl", "spawn", udid, "log", "show", "--last", "5m", "--style", "compact",
                          "--predicate", 'processImagePath CONTAINS "kaleidoscope"', check=False).stdout
+
+
+          def check_launch(device, filename, before_reports):
+              """앱이 떠 있고 새 앱 크래시 리포트와 NoSceneLifecycleAdoption이 없는지 본다."""
+              _, name, udid, runtime = device
+              listing = run("xcrun", "simctl", "spawn", udid, "launchctl", "list", check=False).stdout
+              logs = app_log(udid)
               if BUNDLE_ID not in listing:
                   print(logs[-8000:], file=sys.stderr)
                   sys.exit(f"{name}: 앱이 실행 중에 종료되었습니다")
@@ -518,12 +525,54 @@ jobs:
                   print("\n".join(adoption[-40:]), file=sys.stderr)
                   sys.exit(f"{name}: 시스템 로그에 NoSceneLifecycleAdoption이 있습니다")
               print(f"{filename}: 기동 판정 통과: {name} {runtime}, 프로세스 생존, 크래시 리포트 없음, NoSceneLifecycleAdoption 없음", flush=True)
+
+
+          def screenshot(udid, filename):
               shot = RAW / f"{filename}.png"
               run("xcrun", "simctl", "io", udid, "screenshot", str(shot))
-              # 분석이 실패해도 화면을 볼 수 있게 원본을 산출물 폴더에도 둔다.
-              run("cp", str(shot), str(OUT / f"raw-{filename}"))
               bmp = RAW / f"{filename}.bmp"
               run("sips", "-s", "format", "bmp", str(shot), "--out", str(bmp))
+              return shot, bmp
+
+
+          def shoot_until_filled(udid, filename, attempts, first_delay):
+              """한 색이 아닌 화면을 얻을 때까지 20초 간격으로 최대 attempts번 찍는다. 못 얻으면 None."""
+              for attempt in range(attempts):
+                  time.sleep(first_delay if attempt == 0 else 20)
+                  shot, bmp = screenshot(udid, filename)
+                  if not is_blank_bmp(bmp):
+                      return shot, bmp
+              return None
+
+
+          def capture(device, filename):
+              _, name, udid, runtime = device
+              before_reports = crash_reports()
+              run("xcrun", "simctl", "boot", udid, check=False)
+              run("xcrun", "simctl", "bootstatus", udid, "-b")
+              run("xcrun", "simctl", "install", udid, APP)
+              run("xcrun", "simctl", "launch", udid, BUNDLE_ID)
+              time.sleep(25)
+              check_launch(device, filename, before_reports)
+              shot, bmp = screenshot(udid, filename)
+              if is_blank_bmp(bmp):
+                  print(f"{filename}: 화면이 한 색뿐입니다. 원본을 raw-blank-{filename}로 남기고 20초 간격으로 다시 찍습니다", flush=True)
+                  run("cp", str(shot), str(OUT / f"raw-blank-{filename}"))
+                  print(app_log(udid)[-8000:], file=sys.stderr)
+                  filled = shoot_until_filled(udid, filename, 3, 20)
+                  if filled is None:
+                      print(f"{filename}: 다시 찍어도 한 색뿐입니다. 앱을 다시 띄웁니다", flush=True)
+                      run("xcrun", "simctl", "terminate", udid, BUNDLE_ID, check=False)
+                      run("xcrun", "simctl", "launch", udid, BUNDLE_ID)
+                      time.sleep(25)
+                      check_launch(device, filename, before_reports)
+                      filled = shoot_until_filled(udid, filename, 3, 0)
+                  if filled is None:
+                      print(app_log(udid)[-8000:], file=sys.stderr)
+                      sys.exit(f"{filename}: 앱을 다시 띄워도 화면이 한 색뿐입니다")
+                  shot, bmp = filled
+              # 분석이 실패해도 화면을 볼 수 있게 원본을 산출물 폴더에도 둔다.
+              run("cp", str(shot), str(OUT / f"raw-{filename}"))
               left, top, scene_width, scene_height = scene_rect(bmp)
               print(f"{filename}: 장면 {scene_width}x{scene_height} at {left},{top}", flush=True)
               scene = RAW / f"{filename}-scene.bmp"
@@ -588,6 +637,7 @@ jobs:
           if small[2] == large[2]:
               sys.exit("크기가 다른 iPad 시뮬레이터가 둘 이상 필요합니다:\n" + "\n".join(f"- {item[1]}" for item in devices))
           small_gap = capture(small, "ipad-small.png")
+          run("xcrun", "simctl", "shutdown", small[2], check=False)
           large_gap = capture(large, "ipad-large.png")
           print(f"작업 표시줄 아래 여백: 작은 iPad {small_gap:.1f}pt, 큰 iPad {large_gap:.1f}pt", flush=True)
           if abs(small_gap - large_gap) > 2:
