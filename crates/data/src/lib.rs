@@ -48,6 +48,7 @@ pub struct CompiledApp {
     sources: BTreeMap<String, SourceDecl>,
     source_order: Vec<String>,
     source_deps: BTreeMap<String, Vec<String>>,
+    sources_reading_data: BTreeSet<String>,
     expressions: BTreeMap<String, Result<AstNode, String>>,
     bindings: Vec<BindingDependencies>,
     when_branches: Vec<data::WhenBranch>,
@@ -207,6 +208,14 @@ impl CompiledApp {
                 .iter()
                 .map(|(name, source)| (name.clone(), data::source_data_refs(source)))
                 .collect(),
+            sources_reading_data: definition
+                .sources
+                .iter()
+                .filter(|(_, source)| {
+                    serde_json::to_string(source).expect("JSON 원천 선언").contains("$data")
+                })
+                .map(|(name, _)| name.clone())
+                .collect(),
             expressions,
             bindings,
             when_branches: data::when_branches(definition),
@@ -265,7 +274,14 @@ impl CompiledApp {
             return SourcePlan::Invalid("없는 원천입니다".into());
         };
         let base = format!("/sources/{}", data::escape_pointer(name));
-        let vars = Variables::new(state, data, storage, storage_meta, None, None).with_apps(apps);
+        let empty = BTreeMap::new();
+        let source_data = if self.sources_reading_data.contains(name) {
+            data
+        } else {
+            &empty
+        };
+        let vars =
+            Variables::new(state, source_data, storage, storage_meta, None, None).with_apps(apps);
         let plan = || -> Result<SourcePlan, String> {
             match source {
                 SourceDecl::Store(store) => {
@@ -502,6 +518,17 @@ impl CompiledApp {
         let vars = Variables::new(state, data, storage, storage_meta, None, None)
             .with_data_meta(data_meta)
             .with_apps(apps);
+        self.evaluate_profiled_with_vars(data, statuses, selected, observe, &vars)
+    }
+
+    fn evaluate_profiled_with_vars(
+        &self,
+        data: &BTreeMap<String, Value>,
+        statuses: &BTreeMap<String, SourceStatus>,
+        selected: Option<&BTreeSet<String>>,
+        observe: &mut dyn FnMut(&BindingDependencies, f64),
+        vars: &Variables,
+    ) -> BTreeMap<String, BindingValue> {
         self.bindings
             .iter()
             .filter(|binding| selected.is_none_or(|selected| selected.contains(&binding.pointer)))
@@ -540,7 +567,7 @@ impl CompiledApp {
                     BindingValue::Loading {}
                 } else {
                     let started = std::time::Instant::now();
-                    let result = match self.eval(&binding.pointer, &vars) {
+                    let result = match self.eval(&binding.pointer, vars) {
                         Ok(value) => BindingValue::Ready { value, more: None },
                         Err(message) => BindingValue::Failed {
                             message,
@@ -615,16 +642,12 @@ impl CompiledApp {
                 .filter(|branch| branch.depth == depth)
                 .map(|branch| branch.condition_pointer.clone())
                 .collect();
-            let results = self.evaluate_profiled(
-                state,
+            let results = self.evaluate_profiled_with_vars(
                 data,
-                storage,
-                storage_meta,
-                data_meta,
-                apps,
                 statuses,
                 Some(&conditions),
                 observe,
+                &vars,
             );
             computed.extend(conditions);
             values.extend(results);
@@ -654,16 +677,12 @@ impl CompiledApp {
                     .any(|prefix| data::pointer_under(pointer, prefix))
         });
         if !target.is_empty() {
-            let results = self.evaluate_profiled(
-                state,
+            let results = self.evaluate_profiled_with_vars(
                 data,
-                storage,
-                storage_meta,
-                data_meta,
-                apps,
                 statuses,
                 Some(&target),
                 observe,
+                &vars,
             );
             computed.extend(target);
             values.extend(results);
