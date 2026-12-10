@@ -10,6 +10,7 @@ struct DirtyFlags {
     shared: bool,
     device: bool,
     sync: bool,
+    cache: bool,
     stop: bool,
     saved_versions: Option<Arc<Vec<AppVersion>>>,
 }
@@ -43,6 +44,11 @@ impl StorageFlusher {
         profiler.debounced(coalesced);
         self.signal.changed.notify_one();
     }
+    pub(crate) fn cache_changed(&self) {
+        let mut dirty = self.signal.dirty.lock().unwrap();
+        dirty.cache = true;
+        self.signal.changed.notify_one();
+    }
     pub(crate) fn versions_saved(&self, versions: &Arc<Vec<AppVersion>>) {
         self.signal.dirty.lock().unwrap().saved_versions = Some(Arc::clone(versions));
     }
@@ -74,7 +80,8 @@ impl crate::Inner {
         let write_shared = shared || dirty.shared;
         let write_device = device || dirty.device;
         let write_sync = sync || dirty.sync;
-        if !(write_shared || write_device || write_sync) {
+        let write_cache = dirty.cache;
+        if !(write_shared || write_device || write_sync || write_cache) {
             return Ok(());
         }
         let started = std::time::Instant::now();
@@ -87,6 +94,10 @@ impl crate::Inner {
         if write_sync {
             crate::sync_state::save(&self.data_dir, &state.sync)?;
         }
+        if write_cache {
+            crate::data_runtime::save_request_cache(self)?;
+        }
+        dirty.cache = false;
         dirty.shared = false;
         dirty.device = false;
         dirty.sync = false;
@@ -111,7 +122,7 @@ pub(crate) fn start_flusher(inner: &std::sync::Arc<crate::Inner>) {
         .name("kaleidoscope-storage".into())
         .spawn(move || loop {
             let mut dirty = signal.dirty.lock().unwrap();
-            while !dirty.stop && !(dirty.shared || dirty.device || dirty.sync) {
+            while !dirty.stop && !(dirty.shared || dirty.device || dirty.sync || dirty.cache) {
                 dirty = signal.changed.wait(dirty).unwrap();
             }
             if dirty.stop {
