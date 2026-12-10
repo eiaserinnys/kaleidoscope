@@ -353,7 +353,11 @@ impl Drop for Core {
             if let Err(err) = self.flush_storage() {
                 eprintln!("상태를 저장할 수 없습니다: {}", err.message);
             }
-            self.inner.flusher.stop();
+            if self.inner.flusher.stop() {
+                if let Err(err) = data_runtime::save_request_cache(&self.inner) {
+                    eprintln!("요청 캐시를 저장할 수 없습니다: {}", err.message);
+                }
+            }
         }
     }
 }
@@ -501,6 +505,12 @@ impl Core {
             .map(|window| (window.app_id.clone(), window.id.clone()))
             .collect::<HashSet<_>>();
 
+        let data_runtimes = data_runtime::DataRuntimes::default();
+        data_runtime::load_request_cache(
+            &data_runtimes,
+            &config.data_dir,
+            link_file.as_ref().map(|file| file.server_url.as_str()),
+        );
         let inner = Arc::new(Inner {
             store_latest: store_latest::Runtime::default(),
             app_badges: Mutex::new(app_badges::Runtime::default()),
@@ -536,7 +546,7 @@ impl Core {
                 sequence: Mutex::new(0),
                 changed: Condvar::new(),
             },
-            data_runtimes: data_runtime::DataRuntimes::default(),
+            data_runtimes,
             processes: process_host::Processes::with_windows(process_windows),
             installation_consents: installation_consent::Consents::default(),
             store_server_consents: store_server_consent::Consents::default(),
@@ -1147,7 +1157,11 @@ impl Core {
         if let Err(err) = self.flush_storage() {
             eprintln!("상태를 저장할 수 없습니다: {}", err.message);
         }
-        self.inner.flusher.stop();
+        if self.inner.flusher.stop() {
+            if let Err(err) = data_runtime::save_request_cache(&self.inner) {
+                eprintln!("요청 캐시를 저장할 수 없습니다: {}", err.message);
+            }
+        }
     }
 
     pub fn flush_storage(&self) -> Result<(), CoreError> {

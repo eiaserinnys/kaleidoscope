@@ -4,6 +4,8 @@ mod actions;
 pub(crate) mod gates;
 mod liveness;
 mod paging;
+mod request_cache;
+pub(crate) use request_cache::save as save_request_cache;
 mod storage;
 pub(crate) mod watch;
 pub(crate) use actions::{act, layout_errors};
@@ -83,7 +85,7 @@ struct Runtime {
     last: DataView,
     profiler: crate::profiler::Profiler,
 }
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct RequestCacheKey {
     app_id: String,
     permission: String,
@@ -606,11 +608,12 @@ fn request_cache_get(manager: &DataRuntimes, key: &RequestCacheKey) -> Option<Ca
         .map(|(_, cached)| cached.clone())
 }
 
-fn request_cache_store(manager: &DataRuntimes, key: RequestCacheKey, cached: CachedRequest) {
+fn request_cache_store(manager: &DataRuntimes, key: RequestCacheKey, cached: CachedRequest) -> bool {
     let mut cache = manager.request_cache.lock().unwrap();
     if let Some((_, existing)) = cache.iter_mut().find(|(cached_key, _)| cached_key == &key) {
+        let changed = existing.value != cached.value || existing.updated_at != cached.updated_at;
         *existing = cached;
-        return;
+        return changed;
     }
     cache.push((key, cached));
     if cache.len() > 256 {
@@ -623,6 +626,15 @@ fn request_cache_store(manager: &DataRuntimes, key: RequestCacheKey, cached: Cac
             cache.remove(oldest);
         }
     }
+    true
+}
+
+pub(crate) fn load_request_cache(
+    manager: &DataRuntimes,
+    data_dir: &std::path::Path,
+    server_url: Option<&str>,
+) {
+    request_cache::load(manager, data_dir, server_url);
 }
 
 fn restored_ready(runtime: &Runtime, name: &str) -> bool {
@@ -657,8 +669,7 @@ fn set_plan(manager: &DataRuntimes, runtime: &mut Runtime, name: &str, plan: Sou
         .map(|seconds| Duration::from_secs(seconds.into()))
         .unwrap_or(Duration::from_secs(300));
     let cache_hit = request_cache_key(&runtime.definition.id, &plan, format)
-        .and_then(|key| request_cache_get(manager, &key))
-        .filter(|cached| Instant::now().saturating_duration_since(cached.fetched_instant) < ttl);
+        .and_then(|key| request_cache_get(manager, &key));
     let source = runtime.sources.get_mut(name).unwrap();
     source.generation = manager.next_generation.fetch_add(1, Ordering::SeqCst) + 1;
     source.in_flight = false;
@@ -675,8 +686,7 @@ fn set_plan(manager: &DataRuntimes, runtime: &mut Runtime, name: &str, plan: Sou
         source.last_fetched = Some(cached.fetched_instant);
         source.last_success_at = Some(cached.fetched_at);
         source.last_success_instant = Some(cached.fetched_instant);
-        // 낡은 값은 바로 보이되 곧 한 번 새로 받는다(run_due가 알림 다시 받기와 같은 길로 받는다).
-        if cached.outdated {
+        if cached.outdated || cached.fetched_instant.elapsed() >= ttl {
             source.watch_due = Some(Instant::now());
         }
         source.status = SourceStatus::Ready {
@@ -945,6 +955,7 @@ fn jobs(inner: &Arc<Inner>, pending: Vec<Job>) -> Vec<JoinHandle<()>> {
                                 .map_or_else(Instant::now, |c| c.fetched_instant);
                             let updated_at = cached
                                 .as_ref()
+                                .or_else(|| fallback_cache.as_ref().filter(|c| c.value == value))
                                 .and_then(|c| c.updated_at.clone())
                                 .unwrap_or_else(crate::state_commands::timestamp);
                             if let Some((combined, paging)) = rebuilt {
@@ -962,7 +973,7 @@ fn jobs(inner: &Arc<Inner>, pending: Vec<Job>) -> Vec<JoinHandle<()>> {
                                 updated_at: updated_at.clone(),
                             };
                             if let Some(key) = cache_key.clone() {
-                                request_cache_store(
+                                if request_cache_store(
                                     &inner.data_runtimes,
                                     key,
                                     CachedRequest {
@@ -972,7 +983,9 @@ fn jobs(inner: &Arc<Inner>, pending: Vec<Job>) -> Vec<JoinHandle<()>> {
                                         updated_at: Some(updated_at),
                                         outdated: false,
                                     },
-                                );
+                                ) {
+                                    inner.flusher.cache_changed();
+                                }
                             }
                         }
                         Err(RequestError::Login(permission)) => {
@@ -1276,6 +1289,7 @@ pub(crate) fn refresh(
 pub(crate) fn server_changed(inner: &Inner) {
     inner.data_runtimes.windows.lock().unwrap().clear();
     inner.data_runtimes.request_cache.lock().unwrap().clear();
+    inner.flusher.cache_changed();
     gates::clear(&inner.data_runtimes);
 }
 
@@ -1576,6 +1590,7 @@ pub(crate) fn connections_changed(inner: &Arc<Inner>, changed: &[String]) {
             (!names.is_empty()).then_some((id.clone(), names))
         }).collect()
     };
+    inner.flusher.cache_changed();
     for (window, names) in retries {
         let _ = refresh(inner, &window, &names, false, true);
     }
@@ -1589,6 +1604,7 @@ pub(crate) fn connection_changed(inner: &Inner, permission: &str) {
         .lock()
         .unwrap()
         .retain(|(key, _)| key.permission != permission);
+    inner.flusher.cache_changed();
 }
 
 /// 그 권한으로 쓰기가 성공했다. 요청 캐시를 지우지 않고 낡았다고만 표시한다.
