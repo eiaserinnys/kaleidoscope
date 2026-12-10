@@ -225,3 +225,38 @@ fn cache_probe() {
         restarted[2].as_secs_f64() * 1000.0
     );
 }
+
+#[test]
+fn cache_flush_does_not_wait_for_state_lock() {
+    let f = start();
+    let path = f.temp.path().join("request-cache.json");
+    wait_until(|| path.exists());
+    std::fs::remove_file(&path).unwrap();
+    let state = f.core.inner.state.lock().unwrap();
+    f.core.inner.flusher.cache_changed();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !path.exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let written = path.exists();
+    drop(state);
+    assert!(written, "상태 잠금을 잡은 동안에도 캐시 파일을 써야 한다");
+}
+
+#[test]
+fn unchanged_response_does_not_rewrite_cache() {
+    let f = start();
+    let path = f.temp.path().join("request-cache.json");
+    wait_until(|| path.exists());
+    thread::sleep(Duration::from_millis(100));
+    std::fs::remove_file(&path).unwrap();
+    let requests = f.requests();
+    crate::data_runtime::refresh(&f.core.inner, &f.window, &["items".into()], true, true).unwrap();
+    assert!(f.requests() > requests);
+    assert_eq!(f.value(), Some(json!([{"key":"A"}])));
+    thread::sleep(Duration::from_millis(300));
+    assert!(
+        !path.exists(),
+        "같은 응답을 받았을 때 캐시 파일을 다시 쓰지 않아야 한다"
+    );
+}

@@ -55,7 +55,7 @@ impl StorageFlusher {
     pub(crate) fn clear_sync(&self) {
         self.signal.dirty.lock().unwrap().sync = false;
     }
-    pub(crate) fn stop(&self) {
+    pub(crate) fn stop(&self) -> bool {
         let mut dirty = self.signal.dirty.lock().unwrap();
         dirty.stop = true;
         self.signal.changed.notify_one();
@@ -65,6 +65,7 @@ impl StorageFlusher {
                 eprintln!("상태 저장 스레드가 예기치 않게 끝났습니다");
             }
         }
+        std::mem::take(&mut self.signal.dirty.lock().unwrap().cache)
     }
 }
 
@@ -80,8 +81,7 @@ impl crate::Inner {
         let write_shared = shared || dirty.shared;
         let write_device = device || dirty.device;
         let write_sync = sync || dirty.sync;
-        let write_cache = dirty.cache;
-        if !(write_shared || write_device || write_sync || write_cache) {
+        if !(write_shared || write_device || write_sync) {
             return Ok(());
         }
         let started = std::time::Instant::now();
@@ -94,10 +94,6 @@ impl crate::Inner {
         if write_sync {
             crate::sync_state::save(&self.data_dir, &state.sync)?;
         }
-        if write_cache {
-            crate::data_runtime::save_request_cache(self)?;
-        }
-        dirty.cache = false;
         dirty.shared = false;
         dirty.device = false;
         dirty.sync = false;
@@ -128,17 +124,29 @@ pub(crate) fn start_flusher(inner: &std::sync::Arc<crate::Inner>) {
             if dirty.stop {
                 break;
             }
-            let (guard, _) = signal
+            let (mut guard, _) = signal
                 .changed
                 .wait_timeout_while(dirty, std::time::Duration::from_millis(25), |flags| {
                     !flags.stop
                 })
                 .unwrap();
+            if guard.stop {
+                break;
+            }
+            let write_cache = std::mem::take(&mut guard.cache);
+            let write_state = guard.shared || guard.device || guard.sync;
             drop(guard);
             let Some(inner) = weak.upgrade() else { break };
-            let state = inner.state.lock().unwrap();
-            if let Err(err) = inner.save_state_locked(&state, false, false, false) {
-                eprintln!("상태를 저장할 수 없습니다: {}", err.message);
+            if write_cache {
+                if let Err(err) = crate::data_runtime::save_request_cache(&inner) {
+                    eprintln!("요청 캐시를 저장할 수 없습니다: {}", err.message);
+                }
+            }
+            if write_state {
+                let state = inner.state.lock().unwrap();
+                if let Err(err) = inner.save_state_locked(&state, false, false, false) {
+                    eprintln!("상태를 저장할 수 없습니다: {}", err.message);
+                }
             }
         })
         .expect("상태 저장 스레드를 시작할 수 없습니다");

@@ -608,11 +608,12 @@ fn request_cache_get(manager: &DataRuntimes, key: &RequestCacheKey) -> Option<Ca
         .map(|(_, cached)| cached.clone())
 }
 
-fn request_cache_store(manager: &DataRuntimes, key: RequestCacheKey, cached: CachedRequest) {
+fn request_cache_store(manager: &DataRuntimes, key: RequestCacheKey, cached: CachedRequest) -> bool {
     let mut cache = manager.request_cache.lock().unwrap();
     if let Some((_, existing)) = cache.iter_mut().find(|(cached_key, _)| cached_key == &key) {
+        let changed = existing.value != cached.value || existing.updated_at != cached.updated_at;
         *existing = cached;
-        return;
+        return changed;
     }
     cache.push((key, cached));
     if cache.len() > 256 {
@@ -625,6 +626,7 @@ fn request_cache_store(manager: &DataRuntimes, key: RequestCacheKey, cached: Cac
             cache.remove(oldest);
         }
     }
+    true
 }
 
 pub(crate) fn load_request_cache(
@@ -953,6 +955,7 @@ fn jobs(inner: &Arc<Inner>, pending: Vec<Job>) -> Vec<JoinHandle<()>> {
                                 .map_or_else(Instant::now, |c| c.fetched_instant);
                             let updated_at = cached
                                 .as_ref()
+                                .or_else(|| fallback_cache.as_ref().filter(|c| c.value == value))
                                 .and_then(|c| c.updated_at.clone())
                                 .unwrap_or_else(crate::state_commands::timestamp);
                             if let Some((combined, paging)) = rebuilt {
@@ -970,7 +973,7 @@ fn jobs(inner: &Arc<Inner>, pending: Vec<Job>) -> Vec<JoinHandle<()>> {
                                 updated_at: updated_at.clone(),
                             };
                             if let Some(key) = cache_key.clone() {
-                                request_cache_store(
+                                if request_cache_store(
                                     &inner.data_runtimes,
                                     key,
                                     CachedRequest {
@@ -980,8 +983,9 @@ fn jobs(inner: &Arc<Inner>, pending: Vec<Job>) -> Vec<JoinHandle<()>> {
                                         updated_at: Some(updated_at),
                                         outdated: false,
                                     },
-                                );
-                                inner.flusher.cache_changed();
+                                ) {
+                                    inner.flusher.cache_changed();
+                                }
                             }
                         }
                         Err(RequestError::Login(permission)) => {
@@ -1611,7 +1615,6 @@ pub(crate) fn write_succeeded(inner: &Inner, permission: &str) {
             cached.outdated = true;
         }
     }
-    inner.flusher.cache_changed();
 }
 
 pub(crate) fn refresh_login_required(inner: &Arc<Inner>, connection: &str) {

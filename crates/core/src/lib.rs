@@ -353,7 +353,11 @@ impl Drop for Core {
             if let Err(err) = self.flush_storage() {
                 eprintln!("상태를 저장할 수 없습니다: {}", err.message);
             }
-            self.inner.flusher.stop();
+            if self.inner.flusher.stop() {
+                if let Err(err) = data_runtime::save_request_cache(&self.inner) {
+                    eprintln!("요청 캐시를 저장할 수 없습니다: {}", err.message);
+                }
+            }
         }
     }
 }
@@ -1153,7 +1157,11 @@ impl Core {
         if let Err(err) = self.flush_storage() {
             eprintln!("상태를 저장할 수 없습니다: {}", err.message);
         }
-        self.inner.flusher.stop();
+        if self.inner.flusher.stop() {
+            if let Err(err) = data_runtime::save_request_cache(&self.inner) {
+                eprintln!("요청 캐시를 저장할 수 없습니다: {}", err.message);
+            }
+        }
     }
 
     pub fn flush_storage(&self) -> Result<(), CoreError> {
