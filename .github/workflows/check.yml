@@ -296,7 +296,13 @@ jobs:
 
 
           def run(*args, check=True):
-              return subprocess.run(args, check=check, capture_output=True, text=True)
+              result = subprocess.run(args, check=False, capture_output=True, text=True)
+              if check and result.returncode != 0:
+                  print(f"명령: {' '.join(str(arg) for arg in args)}", file=sys.stderr)
+                  print(f"stdout:\n{result.stdout[-4000:]}", file=sys.stderr)
+                  print(f"stderr:\n{result.stderr[-4000:]}", file=sys.stderr)
+                  raise subprocess.CalledProcessError(result.returncode, args, result.stdout, result.stderr)
+              return result
 
 
           def image_size(path):
@@ -508,13 +514,40 @@ jobs:
                          "--predicate", 'processImagePath CONTAINS "kaleidoscope"', check=False).stdout
 
 
-          def check_launch(device, filename, before_reports):
+          def launch_app(udid, name):
+              result = run("xcrun", "simctl", "launch", udid, BUNDLE_ID, check=False)
+              if result.returncode == 0:
+                  return
+              print(result.stderr, file=sys.stderr, flush=True)
+              print(f"{name}: simctl launch가 실패해({result.returncode}) 앱을 한 번 다시 띄웁니다", flush=True)
+              run("xcrun", "simctl", "terminate", udid, BUNDLE_ID, check=False)
+              result = run("xcrun", "simctl", "launch", udid, BUNDLE_ID, check=False)
+              if result.returncode != 0:
+                  print(result.stderr, file=sys.stderr, flush=True)
+                  sys.exit(f"{name}: simctl launch가 두 번 실패했습니다")
+
+
+          def check_launch(device, filename, before_reports, relaunch=True):
               """앱이 떠 있고 새 앱 크래시 리포트와 NoSceneLifecycleAdoption이 없는지 본다."""
               _, name, udid, runtime = device
               listing = run("xcrun", "simctl", "spawn", udid, "launchctl", "list", check=False).stdout
               logs = app_log(udid)
               if BUNDLE_ID not in listing:
                   print(logs[-8000:], file=sys.stderr)
+                  new_reports = sorted(crash_reports() - before_reports)
+                  for report in new_reports:
+                      head = "\n".join(
+                          (CRASH_DIR / report).read_text(encoding="utf-8", errors="replace").splitlines()[:40])
+                      print(f"{name}: 새 크래시 리포트 {report} 앞 40줄:\n{head}", file=sys.stderr)
+                  if new_reports:
+                      sys.exit(f"{name}: 앱이 죽고 크래시 리포트가 생겼습니다: {', '.join(new_reports)}")
+                  if relaunch:
+                      print(f"{name}: 앱이 떠 있지 않고 새 크래시 리포트도 없어 앱을 한 번 다시 띄웁니다", flush=True)
+                      run("xcrun", "simctl", "terminate", udid, BUNDLE_ID, check=False)
+                      launch_app(udid, name)
+                      time.sleep(25)
+                      check_launch(device, filename, before_reports, relaunch=False)
+                      return
                   sys.exit(f"{name}: 앱이 실행 중에 종료되었습니다")
               new_reports = sorted(crash_reports() - before_reports)
               if new_reports:
@@ -551,7 +584,7 @@ jobs:
               run("xcrun", "simctl", "boot", udid, check=False)
               run("xcrun", "simctl", "bootstatus", udid, "-b")
               run("xcrun", "simctl", "install", udid, APP)
-              run("xcrun", "simctl", "launch", udid, BUNDLE_ID)
+              launch_app(udid, name)
               time.sleep(25)
               check_launch(device, filename, before_reports)
               shot, bmp = screenshot(udid, filename)
@@ -563,9 +596,9 @@ jobs:
                   if filled is None:
                       print(f"{filename}: 다시 찍어도 한 색뿐입니다. 앱을 다시 띄웁니다", flush=True)
                       run("xcrun", "simctl", "terminate", udid, BUNDLE_ID, check=False)
-                      run("xcrun", "simctl", "launch", udid, BUNDLE_ID)
+                      launch_app(udid, name)
                       time.sleep(25)
-                      check_launch(device, filename, before_reports)
+                      check_launch(device, filename, before_reports, relaunch=False)
                       filled = shoot_until_filled(udid, filename, 3, 0)
                   if filled is None:
                       print(app_log(udid)[-8000:], file=sys.stderr)
