@@ -5,7 +5,8 @@
 
 /* 반복은 목록 격자의 행 여백을 쓰지 않는다. 스크롤 창의 높이는 두고 내용 끝이나 더 받기 줄에 여백을 둔다. */
 :is(.ks-split-pane, .ks-data-window-body, .ks-data-stack-item.is-fill) > .ks-repeat:not(.ks-data-section *, .ks-data-tab-panel *, .ks-dialog *) > .ks-repeat-content { padding-block-end: var(--ks-space-3); }
-:is(.ks-split-pane, .ks-data-window-body, .ks-data-stack-item.is-fill) > .ks-repeat.is-virtual:not(.is-row, .ks-data-section *, .ks-data-tab-panel *, .ks-dialog *):not(:has(> .ks-load-more)) > div:first-child:not(.ks-repeat-content) { box-sizing: content-box; padding-block-end: var(--ks-space-3); }
+/* 가상 반복의 자식은 첫 div와 선택적 .ks-load-more뿐이라 더 보기 없는 반복은 첫 div가 마지막 자식이다. */
+:is(.ks-split-pane, .ks-data-window-body, .ks-data-stack-item.is-fill) > .ks-repeat.is-virtual:not(.is-row, .ks-data-section *, .ks-data-tab-panel *, .ks-dialog *) > div:first-child:last-child:not(.ks-repeat-content) { box-sizing: content-box; padding-block-end: var(--ks-space-3); }
 :is(.ks-split-pane, .ks-data-window-body, .ks-data-stack-item.is-fill) > .ks-repeat:not(.ks-data-section *, .ks-data-tab-panel *, .ks-dialog *) > .ks-load-more { padding-block-end: var(--ks-space-3); }
 
 /* 결정 줄과의 기존 gap을 보존하고 gap-none에서만 내용 끝을 보충한다. */

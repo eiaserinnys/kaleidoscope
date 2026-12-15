@@ -253,3 +253,59 @@ test("창 폭을 바꿔도 말풍선 줄바꿈과 맨 아래 위치가 다시 �
   expect(Math.abs(restoredHeight - wideHeight)).toBeLessThanOrEqual(1);
   expect(Math.abs(await bottomGap(history))).toBeLessThanOrEqual(1);
 });
+
+test("긴 기록에서 두 번째 글자부터 기록을 다시 꾸미지 않는다", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Chromium 트레이스만 잽니다");
+  await page.setViewportSize({ width: 1132, height: 732 });
+  await page.goto("/?preview=workspace-pas&conversation=ready&history=1000");
+  await page.addStyleTag({ content: ".ks-harness { height: calc(100vh - 2 * var(--ks-space-4)); min-height: 0; } .ks-harness-dev-panel { display: none; }" });
+  const chat = page.getByTestId("app-window-workspace-pas");
+  const history = chat.getByRole("log", { name: "대화 기록" });
+  const input = chat.getByRole("textbox", { name: "메시지" });
+  await expect(assistants(history).last()).toBeVisible();
+  await expect(input).toBeVisible();
+  await expect(history.locator(".ks-agent-chat-content > *")).toHaveCount(1000);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await input.focus();
+  await waitForFrames(page);
+
+  type TraceEvent = { cat?: string; name?: string; ph?: string; pid?: number; tid?: number; ts?: number; args?: { elementCount?: number } };
+  const cdp = await page.context().newCDPSession(page);
+  const chunks: TraceEvent[][] = [];
+  cdp.on("Tracing.dataCollected", (event) => { chunks.push(event.value as TraceEvent[]); });
+  const done = new Promise<void>((resolve) => { cdp.once("Tracing.tracingComplete", () => resolve()); });
+  await cdp.send("Tracing.start", { categories: "-*,devtools.timeline,blink.user_timing" });
+  const characters = ["가", "나", "다", "라", "마", "바"];
+  for (let index = 0; index < characters.length; index += 1) {
+    await page.evaluate((key) => performance.mark(`key-start-${key}`), index);
+    await page.keyboard.insertText(characters[index]);
+    await page.evaluate(async (key) => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      performance.mark(`key-end-${key}`);
+    }, index);
+  }
+  await cdp.send("Tracing.end");
+  await done;
+  await cdp.detach();
+  const events = chunks.flat();
+  const starts = new Map<number, { pid: number; tid: number; ts: number }>();
+  const ends = new Map<number, number>();
+  for (const event of events) {
+    if (event.cat !== "blink.user_timing" || event.ph !== "I" || typeof event.ts !== "number") continue;
+    const match = /^key-(start|end)-(\d+)$/.exec(event.name ?? "");
+    if (!match) continue;
+    const key = Number(match[2]);
+    if (match[1] === "start") starts.set(key, { pid: event.pid ?? 0, tid: event.tid ?? 0, ts: event.ts });
+    else ends.set(key, event.ts);
+  }
+  const elementsByKey = characters.map((_, key) => {
+    const start = starts.get(key);
+    const end = ends.get(key);
+    if (!start || end === undefined) throw new Error(`키 ${key} 트레이스 표시를 찾지 못했습니다`);
+    return events.filter((event) => event.name === "UpdateLayoutTree" && event.ph === "X" && event.pid === start.pid && event.tid === start.tid && typeof event.ts === "number" && event.ts >= start.ts && event.ts < end)
+      .reduce((sum, event) => sum + (event.args?.elementCount ?? 0), 0);
+  });
+  for (let key = 1; key <= 5; key += 1) {
+    expect(elementsByKey[key], `키마다 UpdateLayoutTree elementCount: ${JSON.stringify(elementsByKey)}`).toBeLessThan(500);
+  }
+});
