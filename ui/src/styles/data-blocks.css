@@ -326,7 +326,8 @@
 .ks-data-input .ks-text-input[readonly]:not(:disabled) { background: transparent; border-color: transparent; }
 .ks-data-input:has(> .ks-text-input[readonly]:not(:disabled)) > :is(.ks-number-spin, .ks-data-input-clear) { display: none; }
 .ks-data-input:has(> :disabled) { opacity: .56; cursor: default; }
-.ks-data-input:has(> .ks-text-input:disabled) :is(.ks-number-spin, .ks-data-input-clear) > :disabled { opacity: 1; }
+/* 숫자 증감·지우기 단추는 .ks-data-input의 직계 자식이고 입력 뒤에 온다. */
+.ks-data-input > .ks-text-input:disabled ~ :is(.ks-number-spin, .ks-data-input-clear) > :disabled { opacity: 1; }
 .ks-data-input textarea { padding-block: calc((var(--ks-control-height) - var(--ks-type-body) * var(--ks-line-body)) / 2 - var(--ks-line-width)); max-height: calc(var(--ks-type-body) * var(--ks-line-body) * var(--ks-input-max-rows, 8) + var(--ks-control-height) - var(--ks-type-body) * var(--ks-line-body)); resize: none; overflow-y: auto; }
 .ks-data-input.has-rows { --ks-fill-textarea-max: none; }
 .ks-data-input.has-max-rows:not(.has-rows) { --ks-fill-textarea-max: calc(var(--ks-type-body) * var(--ks-line-body) * var(--ks-input-max-rows) + var(--ks-control-height) - var(--ks-type-body) * var(--ks-line-body)); }

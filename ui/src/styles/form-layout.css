@@ -26,7 +26,8 @@
   .ks-data-tab-panel .ks-field:not(.is-label-top):not(.is-label-hidden) > .ks-field-label,
   .ks-data-stack.is-column:not(.align-start, .align-center, .align-end, .align-start *, .align-center *, .align-end *, .ks-repeat.is-row *, .ks-data-section-action *, .ks-data-stack.is-row *, .ks-data-toolbar *) > .ks-data-stack-item > .ks-field:not(.is-label-top, .is-label-hidden, .ks-data-tab-panel *):has(> .ks-field-label) > .ks-field-label { flex-basis: auto; }
   .ks-data-tab-panel .ks-field:not(.is-label-top):not(.is-label-hidden) > :not(.ks-field-label),
-  .ks-data-stack.is-column:not(.align-start, .align-center, .align-end, .align-start *, .align-center *, .align-end *, .ks-repeat.is-row *, .ks-data-section-action *, .ks-data-stack.is-row *, .ks-data-toolbar *) > .ks-data-stack-item > .ks-field:not(.is-label-top, .is-label-hidden, .ks-data-tab-panel *):has(> .ks-field-label) > :not(.ks-field-label) { width: 100%; }
+  /* .ks-field의 이름표는 첫 자식이라 이름표 뒤의 다른 자식은 ~로 고른다. */
+  .ks-data-stack.is-column:not(.align-start, .align-center, .align-end, .align-start *, .align-center *, .align-end *, .ks-repeat.is-row *, .ks-data-section-action *, .ks-data-stack.is-row *, .ks-data-toolbar *) > .ks-data-stack-item > .ks-field:not(.is-label-top, .is-label-hidden, .ks-data-tab-panel *) > .ks-field-label ~ :not(.ks-field-label) { width: 100%; }
   .ks-data-tab-panel .ks-slider-field:not(.is-label-top):not(.is-label-hidden),
   .ks-data-stack.is-column:not(.align-start, .align-center, .align-end, .align-start *, .align-center *, .align-end *, .ks-repeat.is-row *, .ks-data-section-action *, .ks-data-stack.is-row *, .ks-data-toolbar *) > .ks-data-stack-item > .ks-field.ks-slider-field:not(.is-label-top, .is-label-hidden, .ks-data-tab-panel *):has(> .ks-field-label) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .ks-data-tab-panel .ks-slider-field:not(.is-label-top):not(.is-label-hidden) > .ks-field-label,
