@@ -11,11 +11,11 @@ use ts_rs::TS;
 use crate::{data, JsonValue};
 
 /// JSON 저장 항목 하나의 UTF-8 직렬화 바이트 상한.
-pub const STORAGE_JSON_MAX_BYTES: usize = 1024 * 1024;
+pub const STORAGE_JSON_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// Markdown 저장 항목 하나의 원문 UTF-8 바이트 상한.
-pub const STORAGE_MD_MAX_BYTES: usize = 1024 * 1024;
+pub const STORAGE_MD_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// 저장소 명령 HTTP 본문의 상한. JSON escape 여유를 포함한다.
-pub const STORAGE_COMMAND_BODY_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const STORAGE_COMMAND_BODY_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// 앱 정의가 저장소에 선언하는 항목 모음.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
@@ -1070,7 +1070,7 @@ mod tests {
     }
 
     #[test]
-    fn json_storage_accepts_large_values_up_to_one_mebibyte() {
+    fn json_storage_accepts_values_up_to_the_size_limit() {
         let entry: StorageEntryDecl = serde_json::from_value(json!({
             "id":"document", "key":"document", "kind":"json", "label":"문서", "presentation":"hidden",
             "schema":{"type":"string"}, "default":""

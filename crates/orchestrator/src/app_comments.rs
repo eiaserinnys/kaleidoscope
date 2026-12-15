@@ -1,6 +1,6 @@
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use kaleidoscope_contract::{app_comments::*, app_storage::STORAGE_JSON_MAX_BYTES, errors};
+use kaleidoscope_contract::{app_comments::*, errors};
 use rusqlite::types::Type;
 
 const SUMMARY_COLUMNS: &str = "c.id,c.app_id,c.number,c.created_app_version,c.created_definition_digest,c.created_shell_version,c.origin_json,c.source_window_id,c.anchor_json,c.text,(SELECT count(*) FROM app_comment_replies r WHERE r.account_id=c.account_id AND r.comment_id=c.id),c.image_meta_json,c.resolved,c.resolved_app_version,c.sent_at,c.unread_reply,c.created_at,c.updated_at,c.revision,(SELECT json_object('id',r.id,'author',r.author,'text',r.text,'created_at',r.created_at) FROM app_comment_replies r WHERE r.account_id=c.account_id AND r.comment_id=c.id ORDER BY r.rowid DESC LIMIT 1)";
@@ -181,7 +181,8 @@ impl AppState {
                 .encode(serde_json::to_vec(&(&item.created_at, &item.id)).map_err(list_error)?);
             result.items.push(item);
             result.next_cursor = Some(cursor);
-            if serde_json::to_vec(&result).map_err(list_error)?.len() > STORAGE_JSON_MAX_BYTES {
+            if serde_json::to_vec(&result).map_err(list_error)?.len() > APP_COMMENTS_PAGE_MAX_BYTES
+            {
                 result.items.pop();
                 if result.items.is_empty() {
                     return Err(list_error(

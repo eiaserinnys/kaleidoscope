@@ -404,7 +404,7 @@ fn storage_validation_reasons_identify_value_and_fixable_cause() {
             json!("a".repeat(kaleidoscope_contract::app_storage::STORAGE_JSON_MAX_BYTES)),
             Ok((
                 "STORAGE_WRITE_JSON_TOO_LARGE",
-                "저장 항목 settings/value의 JSON 값이 허용 크기 1MB보다 큽니다. 값을 줄인 뒤 다시 저장하세요.",
+                "저장 항목 settings/value의 JSON 값이 허용 크기 16MB보다 큽니다. 값을 줄인 뒤 다시 저장하세요.",
             )),
         ),
     ];

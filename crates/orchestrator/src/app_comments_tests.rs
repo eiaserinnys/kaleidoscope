@@ -465,7 +465,7 @@ async fn app_comments_pages_fit_json_budget() {
     let (_, first) = request(&state, &token, "GET", root, json!(null)).await;
     assert!(
         serde_json::to_vec(&first).unwrap().len()
-            <= kaleidoscope_contract::app_storage::STORAGE_JSON_MAX_BYTES
+            <= kaleidoscope_contract::app_comments::APP_COMMENTS_PAGE_MAX_BYTES
     );
     let cursor = first["next_cursor"].as_str().unwrap();
     let (_, second) = request(
