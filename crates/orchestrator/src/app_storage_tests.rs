@@ -731,7 +731,7 @@ async fn collection_http_lists_reads_writes_moves_and_resets_document_rows() {
 }
 
 #[test]
-fn collection_documents_keep_the_one_mebibyte_markdown_limit() {
+fn collection_documents_enforce_markdown_storage_limit() {
     let state = AppState::in_memory("secret");
     let account = state.mcp_account_id().unwrap();
     state

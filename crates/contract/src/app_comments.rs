@@ -7,6 +7,8 @@ use crate::{store::StoreOrigin, JsonValue};
 
 /// 자리 필드와 블록 지문 계산 형식의 현재 판.
 pub const APP_COMMENT_ANCHOR_SCHEMA_VERSION: u32 = 1;
+/// 앱 커멘트 목록 한 페이지와 단일 커멘트 본문의 최대 UTF-8 JSON 바이트 수.
+pub const APP_COMMENTS_PAGE_MAX_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]

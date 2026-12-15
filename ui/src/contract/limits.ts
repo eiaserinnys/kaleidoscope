@@ -11,11 +11,11 @@ export const CONVERSATION_MESSAGE_MAX_CHARS = 20000;
 /** 커멘트 자리 필드와 지문 계산 형식의 판. */
 export const APP_COMMENT_ANCHOR_SCHEMA_VERSION = 1;
 /** JSON 저장 항목 하나의 최대 바이트 수. */
-export const STORAGE_JSON_MAX_BYTES = 1048576;
+export const STORAGE_JSON_MAX_BYTES = 16777216;
 /** Markdown 저장 항목 하나의 최대 UTF-8 바이트 수. */
-export const STORAGE_MD_MAX_BYTES = 1048576;
+export const STORAGE_MD_MAX_BYTES = 16777216;
 /** 저장소 명령 HTTP 본문의 최대 바이트 수. */
-export const STORAGE_COMMAND_BODY_MAX_BYTES = 8388608;
+export const STORAGE_COMMAND_BODY_MAX_BYTES = 33554432;
 /** 클라이언트 출력 하나의 최대 UTF-8 바이트 수. */
 export const CLIENT_OUTPUT_MAX_BYTES = 1048576;
 /** 클라이언트가 고른 파일 하나의 최대 바이트 수. */

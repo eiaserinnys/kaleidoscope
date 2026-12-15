@@ -5,8 +5,7 @@ use base64::{
     Engine,
 };
 use kaleidoscope_contract::{
-    app_comments::*, app_storage::STORAGE_JSON_MAX_BYTES, data::MEDIA_MAX_BYTES, errors,
-    CONVERSATION_MESSAGE_MAX_CHARS,
+    app_comments::*, data::MEDIA_MAX_BYTES, errors, CONVERSATION_MESSAGE_MAX_CHARS,
 };
 
 fn size_limit(n: u64) -> String {
@@ -91,10 +90,10 @@ impl AppState {
         if serde_json::to_vec(&(&request.anchor, &request.text))
             .map_err(create_error)?
             .len()
-            > STORAGE_JSON_MAX_BYTES
+            > APP_COMMENTS_PAGE_MAX_BYTES
         {
             return Err(errors::COMMENT_CREATE_BODY_TOO_LARGE(size_limit(
-                STORAGE_JSON_MAX_BYTES as u64,
+                APP_COMMENTS_PAGE_MAX_BYTES as u64,
             )));
         }
         let bytes = image_bytes(&request.image)?;
@@ -158,9 +157,9 @@ impl AppState {
             next_cursor: Some(cursor),
             app_revision: u64::MAX,
         };
-        if serde_json::to_vec(&page).map_err(create_error)?.len() > STORAGE_JSON_MAX_BYTES {
+        if serde_json::to_vec(&page).map_err(create_error)?.len() > APP_COMMENTS_PAGE_MAX_BYTES {
             return Err(errors::COMMENT_CREATE_BODY_TOO_LARGE(size_limit(
-                STORAGE_JSON_MAX_BYTES as u64,
+                APP_COMMENTS_PAGE_MAX_BYTES as u64,
             )));
         }
         tx.commit().map_err(create_error)?;

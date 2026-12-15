@@ -574,3 +574,94 @@ async fn builtin_write_rejects_undeclared_fields_and_invalid_schema() {
         .unwrap();
     assert!(matches!(current, DeviceEvent::AppValueChanged { .. }));
 }
+
+#[tokio::test]
+async fn builtin_json_storage_accepts_over_1mb_and_rejects_over_16mb() {
+    use super::mcp::app_storage_tools::AppStorageWriteArgs;
+    use rmcp::handler::server::wrapper::Parameters;
+
+    let state = AppState::in_memory("secret");
+    let server = super::mcp::McpServer::new(state.clone());
+    let account = state.mcp_account_id().unwrap();
+    let large = json!({
+        "documents": [{
+            "id": "doc",
+            "title": "시안",
+            "revisions": [{"rev": 1, "html": "x".repeat(1536 * 1024)}]
+        }]
+    });
+    let written = server
+        .write_app_storage(Parameters(AppStorageWriteArgs {
+            app_id: "html-report".into(),
+            entry_id: Some("reports".into()),
+            key: None,
+            doc: None,
+            kind: None,
+            workspace_id: None,
+            content: large.clone(),
+            expected_revision: None,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(written.is_error, Some(false));
+    let read = state
+        .read_app_value(&account, "html-report", "reports")
+        .unwrap();
+    assert_eq!(read.content, Some(large));
+
+    let too_large = json!({
+        "documents": [{
+            "id": "doc",
+            "title": "시안",
+            "revisions": [{"rev": 1, "html": "x".repeat(16 * 1024 * 1024)}]
+        }]
+    });
+    let rejected = server
+        .write_app_storage(Parameters(AppStorageWriteArgs {
+            app_id: "html-report".into(),
+            entry_id: Some("reports".into()),
+            key: None,
+            doc: None,
+            kind: None,
+            workspace_id: None,
+            content: too_large,
+            expected_revision: read.revision.clone(),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(rejected.is_error, Some(true));
+    let error =
+        serde_json::from_str::<CoreError>(&rejected.content[0].as_text().unwrap().text).unwrap();
+    assert_eq!(
+        error.id.as_deref(),
+        Some("STORAGE_APP_VALUE_JSON_TOO_LARGE")
+    );
+    assert!(error.message.contains("16MB"), "{}", error.message);
+}
+
+#[tokio::test]
+async fn http_app_value_write_accepts_over_8mb_within_command_body_limit() {
+    let state = AppState::in_memory("secret");
+    let account = state.mcp_account_id().unwrap();
+    add_device(&state, "device-a", &account, "token-a");
+    let body = json!({
+        "kind": "json",
+        "content": {
+            "documents": [{
+                "id": "doc",
+                "title": "시안",
+                "revisions": [{"rev": 1, "html": "x".repeat(9 * 1024 * 1024)}]
+            }]
+        }
+    });
+    let (status, reply) = raw_values_request(
+        &state,
+        "token-a",
+        "PUT",
+        "/api/device/app-values/html-report/reports",
+        body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(reply["revision"].as_str().is_some());
+}

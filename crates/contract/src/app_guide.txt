@@ -17,7 +17,7 @@ kaleidoscope는 에이전트가 올린 앱을 창으로 띄우는 데스크톱 �
 - 사용자가 허용한 이 PC의 프로그램을 실행합니다(process 권한).
 - 허용한 프로그램은 사용자 OS 계정의 파일과 네트워크 권한으로 실행됩니다. 파일 접근을 설명할 때 블록과 client의 폴더 제한과 프로그램의 OS 권한을 구분합니다.
 - 공개 HTTPS를 읽고 client에서 쓰기 요청을 보냅니다(http 권한 3판). 로그인이나 비밀 헤더가 필요한 서비스는 서버에 연결로 등록해 부릅니다(set_connection, connection 권한).
-- 계정과 앱마다 설정과 문서를 남깁니다(storage, 항목이나 문서 하나에 1MiB까지). 기기에만 남길 큰 파일은 client의 blobs를 씁니다.
+- 계정과 앱마다 설정과 문서를 남깁니다(storage, 항목이나 문서 하나에 16MiB까지). 기기에만 남길 큰 파일은 client의 blobs를 씁니다.
 - 이미지, HTML, 스크립트 같은 불변 자산을 올려 씁니다(upload_asset).
 - 웹 페이지를 창에 띄웁니다(web_view).
 - 사용자가 창에 남긴 커멘트를 읽고 답합니다(참조 첫 항목).
@@ -117,7 +117,7 @@ process 모듈 2판은 권한에 command(실행 파일 이름, 예: {"module":"p
 request 원천에 optional:true를 주면 값이 없는 동안(첫 받기 전, 첫 받기 실패) 그 원천을 읽는 식이 기다리거나 실패하지 않고 그 원천을 없는 값으로 읽습니다. 덧붙이는 보조 원천이 느리거나 실패해도 주된 목록이 그대로 보이게 할 때 쓰며, 식은 $data.이름이 없는 경우도 견디게 씁니다. 첫 받기가 실패하면 창 아래에 오류 알림과 다시 받기가 나오고 다시 받아 성공하면 식에 값이 들어옵니다. optional:true는 requires.blocks 71 이상이 필요합니다.
 refresh 동작은 기본으로 받기를 마칠 때까지 동작의 다음 단계와 응답을 붙잡습니다. {"refresh":["이름"],"wait":false}는 받기를 시작만 하고 기다리지 않으며(받는 중 표시는 바로 나가고 값은 도착하면 갱신), 쓰기 call 뒤 목록 갱신처럼 결과를 기다릴 필요가 없을 때 씁니다. wait를 쓰면 requires.blocks는 69 이상이어야 합니다.
 권한 id에는 소문자, 숫자와 하이픈을 쓰며 profiler 권한은 밑줄도 쓸 수 있습니다. profiler 모듈 1판의 권한 {"module":"profiler","id":"이름","label":"설명"}은 이 기기 코어의 성능 통계를 제공합니다. request 원천으로 GET /snapshot을 읽고 call로 POST /clear 또는 POST /benchmark를 실행합니다. 서버 미리 보기에서는 data 표본이 필요합니다.
-storage.entries는 JSON 또는 Markdown 항목의 키, 스키마, 기본값을 선언합니다. 문서 모음은 collection:true인 숨김 Markdown 항목이며 기본값은 빈 문자열이고 key 아래에 문서별 행을 둡니다. 모음 문서는 list_app_storage(entry_id), read_app_storage(entry_id, doc), write_app_storage(entry_id, doc), reset_app_storage(entry_id, doc), move_app_storage로 다룹니다. 각 문서는 1MiB 한도와 revision CAS를 따릅니다. 작업별 키에는 {workspace_id}를 씁니다. 고정 항목에는 doc을 쓰지 않습니다. worker는 앱의 서버 실행과 주기 작업을 선언하며 시크릿 값은 앱 정의에 넣지 않습니다. opens는 파일 확장자, 폴더 권한과 경로 상태 키를 선언합니다.
+storage.entries는 JSON 또는 Markdown 항목의 키, 스키마, 기본값을 선언합니다. 문서 모음은 collection:true인 숨김 Markdown 항목이며 기본값은 빈 문자열이고 key 아래에 문서별 행을 둡니다. 모음 문서는 list_app_storage(entry_id), read_app_storage(entry_id, doc), write_app_storage(entry_id, doc), reset_app_storage(entry_id, doc), move_app_storage로 다룹니다. 각 문서는 16MiB 한도와 revision CAS를 따릅니다. 작업별 키에는 {workspace_id}를 씁니다. 고정 항목에는 doc을 쓰지 않습니다. worker는 앱의 서버 실행과 주기 작업을 선언하며 시크릿 값은 앱 정의에 넣지 않습니다. opens는 파일 확장자, 폴더 권한과 경로 상태 키를 선언합니다.
 
 파일 권한은 files 1판에서 폴더 안 항목을 나열하고 읽고 씁니다. files 2판의 pc 범위는 읽기 전용입니다. files 3판은 readwrite + folder 권한에서 폴더 생성, 이름 변경, 이동, 복사와 삭제를 할 수 있습니다. 삭제는 기본적으로 시스템 휴지통을 사용하며, 휴지통을 사용할 수 없으면 오류로 끝납니다. 영구 삭제는 별도 요청입니다. 이름이 겹치면 덮어쓰지 않으며 복사만 자동으로 「- 복사본」 이름을 붙입니다. files.reveal과 files.path는 읽기 권한으로 쓸 수 있습니다.
 worker.webhook은 외부 POST 트리거를 선언합니다. enabled_entry는 기본값이 false인 전역 불리언 저장 항목이며, token_secret은 반드시 지정해야 하며 미리 시크릿을 설정해야 호출할 수 있습니다. 응답을 http_response로 정하고 defer로 선언된 동작을 뒤에 실행할 수 있습니다. worker.calls에 다른 앱 id를 선언하면 파이썬에서 kaleidoscope_worker.call_app과 read_app_storage를 사용할 수 있습니다. 자기 호출, 순환 호출과 네 단계 초과 호출은 거부됩니다.
