@@ -3,6 +3,7 @@
 import contextlib
 import io
 import pathlib
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -11,50 +12,74 @@ from unittest import mock
 import ios_sim_check
 
 
-def completed(returncode=0, stdout="", stderr=""):
-    return subprocess.CompletedProcess(args=(), returncode=returncode, stdout=stdout, stderr=stderr)
+class FakeProcess:
+    def __init__(self, args, behavior):
+        self.args = args
+        self.behavior = behavior
+        self.pid = 4321
+        self.returncode = None
+        self.wait_calls = []
+
+    def wait(self, timeout=None):
+        self.wait_calls.append(timeout)
+        if len(self.wait_calls) == 1 and self.behavior.get("timeout"):
+            raise subprocess.TimeoutExpired(self.args, timeout)
+        self.returncode = self.behavior.get("returncode", 0)
+        return self.returncode
 
 
-class FakeRun:
-    """subprocess.run 대역. 호출 인자와 타임아웃을 기록한다."""
+class FakeSubprocess:
+    """subprocess.Popen 대역. 호출별 동작과 파일 캡처 기록을 남긴다."""
 
     def __init__(self, handler=None):
-        self.handler = handler or (lambda args, kwargs: completed())
+        self.handler = handler or (lambda args, kwargs: {})
         self.calls = []
+        self.processes = []
 
     def __call__(self, args, **kwargs):
+        behavior = self.handler(list(args), kwargs) or {}
         self.calls.append((list(args), kwargs))
-        result = self.handler(list(args), kwargs)
-        if isinstance(result, BaseException):
-            raise result
-        return result
+        process = FakeProcess(list(args), behavior)
+        self.processes.append(process)
+        for stream in ("stdout", "stderr"):
+            payload = behavior.get(stream)
+            if payload:
+                kwargs[stream].write(payload)
+        return process
 
     def commands(self):
         return [args for args, _ in self.calls]
 
-
-def timeout_expired(args, kwargs, output=b"", stderr=b""):
-    return subprocess.TimeoutExpired(args, kwargs["timeout"], output=output, stderr=stderr)
+    def timeouts(self):
+        return [process.wait_calls[0] for process in self.processes]
 
 
 class RunTests(unittest.TestCase):
-    def test_passes_timeout_and_raises_command_timeout_error_when_checking(self):
-        def handler(args, kwargs):
-            if "fail" in args:
-                return timeout_expired(args, kwargs, output="부분 출력".encode(), stderr="부분 오류".encode())
-            return completed()
+    def test_starts_new_session_and_captures_to_files(self):
+        fake = FakeSubprocess()
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake):
+            result = ios_sim_check.run("xcrun", "simctl", "list")
+        args, kwargs = fake.calls[0]
+        self.assertEqual(args, ["xcrun", "simctl", "list"])
+        self.assertTrue(kwargs["start_new_session"])
+        self.assertIsNot(kwargs["stdout"], subprocess.PIPE)
+        self.assertIsNot(kwargs["stderr"], subprocess.PIPE)
+        self.assertEqual(fake.timeouts(), [ios_sim_check.run.__kwdefaults__["timeout"]])
+        self.assertEqual(result.returncode, 0)
 
-        fake = FakeRun(handler)
+    def test_timeout_kills_process_group_and_raises_when_checking(self):
+        def handler(args, kwargs):
+            return {"timeout": True, "stdout": "부분 출력".encode(), "stderr": "부분 오류".encode()}
+
+        fake = FakeSubprocess(handler)
         stderr = io.StringIO()
-        with mock.patch.object(ios_sim_check.subprocess, "run", fake):
-            ios_sim_check.run("xcrun", "simctl", "list")
-            with contextlib.redirect_stderr(stderr):
-                with self.assertRaises(ios_sim_check.CommandTimeoutError):
-                    ios_sim_check.run("xcrun", "simctl", "fail", timeout=7)
-        timeouts = [kwargs["timeout"] for _, kwargs in fake.calls]
-        self.assertTrue(all(isinstance(value, int) and value > 0 for value in timeouts))
-        self.assertEqual(timeouts[0], ios_sim_check.run.__kwdefaults__["timeout"])
-        self.assertEqual(timeouts[1], 7)
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                mock.patch.object(ios_sim_check.os, "killpg") as killpg, \
+                contextlib.redirect_stderr(stderr):
+            with self.assertRaises(ios_sim_check.CommandTimeoutError):
+                ios_sim_check.run("xcrun", "simctl", "launch", timeout=7)
+        self.assertEqual(fake.timeouts(), [7])
+        killpg.assert_called_once_with(4321, signal.SIGKILL)
         text = stderr.getvalue()
         self.assertIn("타임아웃", text)
         self.assertIn("부분 출력", text)
@@ -62,17 +87,32 @@ class RunTests(unittest.TestCase):
 
     def test_timeout_with_check_false_returns_124_result(self):
         def handler(args, kwargs):
-            return timeout_expired(args, kwargs, output="남은 출력".encode(), stderr="남은 오류".encode())
+            return {"timeout": True, "stdout": "남은 출력".encode(), "stderr": "남은 오류".encode()}
 
-        fake = FakeRun(handler)
+        fake = FakeSubprocess(handler)
         stderr = io.StringIO()
-        with mock.patch.object(ios_sim_check.subprocess, "run", fake):
-            with contextlib.redirect_stderr(stderr):
-                result = ios_sim_check.run("xcrun", "simctl", "log", check=False, timeout=5)
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                mock.patch.object(ios_sim_check.os, "killpg"), \
+                contextlib.redirect_stderr(stderr):
+            result = ios_sim_check.run("xcrun", "simctl", "log", check=False, timeout=5)
         self.assertEqual(result.returncode, 124)
         self.assertTrue(result.timed_out)
         self.assertEqual(result.stdout, "남은 출력")
         self.assertIn("타임아웃", stderr.getvalue())
+
+    def test_nonzero_exit_raises_when_checking(self):
+        def handler(args, kwargs):
+            return {"returncode": 3, "stdout": b"out", "stderr": b"err"}
+
+        fake = FakeSubprocess(handler)
+        stderr = io.StringIO()
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                contextlib.redirect_stderr(stderr):
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                ios_sim_check.run("xcrun", "simctl", "bad", timeout=9)
+        self.assertEqual(caught.exception.returncode, 3)
+        self.assertEqual(caught.exception.stdout, "out")
+        self.assertIn("실패", stderr.getvalue())
 
 
 class RecoveryTests(unittest.TestCase):
@@ -83,11 +123,12 @@ class RecoveryTests(unittest.TestCase):
             if "bootstatus" in args:
                 status_calls.append(args)
                 if len(status_calls) == 1:
-                    return timeout_expired(args, kwargs)
-            return completed()
+                    return {"timeout": True}
+            return {}
 
-        fake = FakeRun(handler)
-        with mock.patch.object(ios_sim_check.subprocess, "run", fake), \
+        fake = FakeSubprocess(handler)
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                mock.patch.object(ios_sim_check.os, "killpg"), \
                 mock.patch.object(ios_sim_check.time, "sleep"), \
                 contextlib.redirect_stderr(io.StringIO()):
             ios_sim_check.boot_device("UDID", "작은 iPad")
@@ -95,22 +136,21 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(status_calls), 2)
         self.assertIn(["xcrun", "simctl", "shutdown", "UDID"], commands)
         self.assertIn(["xcrun", "simctl", "erase", "UDID"], commands)
-        for _, kwargs in fake.calls:
-            if kwargs["timeout"] == ios_sim_check.TIMEOUT_BOOTSTATUS:
-                self.assertEqual(kwargs["timeout"], 240)
-        timeouts = {tuple(args): kwargs["timeout"] for args, kwargs in fake.calls}
+        timeouts = dict(zip((tuple(args) for args in commands), fake.timeouts()))
         self.assertEqual(timeouts[("xcrun", "simctl", "boot", "UDID")], 60)
+        self.assertEqual(timeouts[("xcrun", "simctl", "bootstatus", "UDID", "-b")], 240)
         self.assertEqual(timeouts[("xcrun", "simctl", "shutdown", "UDID")], 60)
         self.assertEqual(timeouts[("xcrun", "simctl", "erase", "UDID")], 60)
 
     def test_boot_device_exits_after_two_bootstatus_timeouts(self):
         def handler(args, kwargs):
             if "bootstatus" in args:
-                return timeout_expired(args, kwargs)
-            return completed()
+                return {"timeout": True}
+            return {}
 
-        fake = FakeRun(handler)
-        with mock.patch.object(ios_sim_check.subprocess, "run", fake), \
+        fake = FakeSubprocess(handler)
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                mock.patch.object(ios_sim_check.os, "killpg"), \
                 mock.patch.object(ios_sim_check.time, "sleep"), \
                 contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
@@ -125,11 +165,12 @@ class RecoveryTests(unittest.TestCase):
             if "install" in args:
                 install_calls.append(args)
                 if len(install_calls) == 1:
-                    return timeout_expired(args, kwargs)
-            return completed()
+                    return {"timeout": True}
+            return {}
 
-        fake = FakeRun(handler)
-        with mock.patch.object(ios_sim_check.subprocess, "run", fake), \
+        fake = FakeSubprocess(handler)
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                mock.patch.object(ios_sim_check.os, "killpg"), \
                 contextlib.redirect_stderr(io.StringIO()):
             ios_sim_check.install_app("UDID", "작은 iPad", "/tmp/App.app")
         self.assertEqual(len(install_calls), 2)
@@ -142,11 +183,12 @@ class RecoveryTests(unittest.TestCase):
             if "launch" in args:
                 launch_calls.append(args)
                 if len(launch_calls) == 1:
-                    return timeout_expired(args, kwargs)
-            return completed()
+                    return {"timeout": True}
+            return {}
 
-        fake = FakeRun(handler)
-        with mock.patch.object(ios_sim_check.subprocess, "run", fake), \
+        fake = FakeSubprocess(handler)
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                mock.patch.object(ios_sim_check.os, "killpg"), \
                 contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             ios_sim_check.launch_app("UDID", "작은 iPad")
         self.assertEqual(len(launch_calls), 2)
@@ -155,11 +197,12 @@ class RecoveryTests(unittest.TestCase):
     def test_launch_app_exits_after_two_timeouts(self):
         def handler(args, kwargs):
             if "launch" in args:
-                return timeout_expired(args, kwargs)
-            return completed()
+                return {"timeout": True}
+            return {}
 
-        fake = FakeRun(handler)
-        with mock.patch.object(ios_sim_check.subprocess, "run", fake), \
+        fake = FakeSubprocess(handler)
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                mock.patch.object(ios_sim_check.os, "killpg"), \
                 contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(SystemExit):
                 ios_sim_check.launch_app("UDID", "작은 iPad")
@@ -167,17 +210,19 @@ class RecoveryTests(unittest.TestCase):
 
     def test_app_log_warns_on_timeout_and_keeps_partial_output(self):
         def partial(args, kwargs):
-            return timeout_expired(args, kwargs, output="일부 로그".encode())
+            return {"timeout": True, "stdout": "일부 로그".encode()}
 
         def empty(args, kwargs):
-            return timeout_expired(args, kwargs)
+            return {"timeout": True}
 
         stderr = io.StringIO()
-        with mock.patch.object(ios_sim_check.subprocess, "run", FakeRun(partial)), \
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", FakeSubprocess(partial)), \
+                mock.patch.object(ios_sim_check.os, "killpg"), \
                 contextlib.redirect_stderr(stderr):
             self.assertEqual(ios_sim_check.app_log("UDID"), "일부 로그")
         self.assertIn("경고", stderr.getvalue())
-        with mock.patch.object(ios_sim_check.subprocess, "run", FakeRun(empty)), \
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", FakeSubprocess(empty)), \
+                mock.patch.object(ios_sim_check.os, "killpg"), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(ios_sim_check.app_log("UDID"), "")
 
@@ -188,20 +233,22 @@ class RecoveryTests(unittest.TestCase):
             if "screenshot" in args:
                 shots.append(args)
                 if len(shots) == 1:
-                    return timeout_expired(args, kwargs)
-            return completed()
+                    return {"timeout": True}
+            return {}
 
-        fake = FakeRun(handler)
+        fake = FakeSubprocess(handler)
         raw = pathlib.Path(tempfile.mkdtemp(prefix="ios-sim-test-"))
-        with mock.patch.object(ios_sim_check.subprocess, "run", fake), \
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                mock.patch.object(ios_sim_check.os, "killpg"), \
                 mock.patch.object(ios_sim_check, "RAW", raw), \
                 contextlib.redirect_stderr(io.StringIO()):
             shot, bmp = ios_sim_check.screenshot("UDID", "ipad-small.png")
         self.assertEqual(len(shots), 2)
         self.assertEqual(shot.name, "ipad-small.png.png")
         self.assertEqual(bmp.name, "ipad-small.png.bmp")
-        sips = [kwargs for args, kwargs in fake.calls if args and args[0] == "sips"]
-        self.assertEqual(sips[0]["timeout"], ios_sim_check.TIMEOUT_FILE)
+        timeouts = dict(zip((tuple(args) for args in fake.commands()), fake.timeouts()))
+        self.assertEqual(timeouts[("sips", "-s", "format", "bmp", str(shot), "--out", str(bmp))],
+                         ios_sim_check.TIMEOUT_FILE)
 
 
 class CaptureShutdownTests(unittest.TestCase):
@@ -219,9 +266,9 @@ class CaptureShutdownTests(unittest.TestCase):
         ]
 
     def test_capture_shuts_down_device_on_success(self):
-        fake = FakeRun()
+        fake = FakeSubprocess()
         patches = self.capture_patches() + [
-            mock.patch.object(ios_sim_check.subprocess, "run", fake),
+            mock.patch.object(ios_sim_check.subprocess, "Popen", fake),
             mock.patch.object(ios_sim_check, "boot_device"),
             mock.patch.object(ios_sim_check, "install_app"),
             mock.patch.object(ios_sim_check, "launch_app"),
@@ -240,14 +287,13 @@ class CaptureShutdownTests(unittest.TestCase):
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             gap = ios_sim_check.capture(self.device, "ipad-small.png")
         self.assertAlmostEqual(gap, 36.0)
-        shutdowns = [(args, kwargs) for args, kwargs in fake.calls if args == ["xcrun", "simctl", "shutdown", "UDID"]]
-        self.assertEqual(len(shutdowns), 1)
-        self.assertEqual(shutdowns[0][1]["timeout"], 60)
+        timeouts = dict(zip((tuple(args) for args in fake.commands()), fake.timeouts()))
+        self.assertEqual(timeouts[("xcrun", "simctl", "shutdown", "UDID")], 60)
 
     def test_capture_shuts_down_device_on_exception(self):
-        fake = FakeRun()
+        fake = FakeSubprocess()
         patches = self.capture_patches() + [
-            mock.patch.object(ios_sim_check.subprocess, "run", fake),
+            mock.patch.object(ios_sim_check.subprocess, "Popen", fake),
             mock.patch.object(ios_sim_check, "boot_device", side_effect=RuntimeError("부팅 실패")),
         ]
         with contextlib.ExitStack() as stack:

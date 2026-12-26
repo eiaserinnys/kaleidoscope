@@ -1,6 +1,8 @@
 """iOS 27 iPad 시뮬레이터 두 대에서 앱을 띄워 화면을 찍고 판정한다."""
 import json
+import os
 import pathlib
+import signal
 import struct
 import subprocess
 import sys
@@ -25,56 +27,62 @@ TIMEOUT_LOG_SHOW = 60
 TIMEOUT_SCREENSHOT = 60
 TIMEOUT_FILE = 60
 TIMEOUT_DIAGNOSTIC = 20
-
 class CommandTimeoutError(Exception):
     def __init__(self, cmd, timeout, stdout, stderr):
         super().__init__(f"명령이 {timeout}초 안에 끝나지 않았습니다: {cmd}")
         self.cmd, self.timeout, self.stdout, self.stderr = cmd, timeout, stdout, stderr
-
 class TimedOutResult:
     returncode = 124
     timed_out = True
     def __init__(self, stdout, stderr):
         self.stdout, self.stderr = stdout, stderr
-
 def timed_out(result):
     return getattr(result, "timed_out", False)
-
 def text_of(value):
     if value is None:
         return ""
     return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value)
-
 def stamp():
     return time.strftime("%H:%M:%S")
-
 def run(*args, check=True, timeout=120):
     cmd = " ".join(str(arg) for arg in args)
     print(f"[{stamp()}] 실행: {cmd} (제한 {timeout}초)", flush=True)
     started = time.monotonic()
-    try:
-        result = subprocess.run(args, check=False, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        seconds = time.monotonic() - started
-        out = text_of(getattr(exc, "output", None))[-4000:]
-        err = text_of(getattr(exc, "stderr", None))[-4000:]
-        print(f"[{stamp()}] 타임아웃: {cmd} (제한 {timeout}초, {seconds:.1f}초 경과)", file=sys.stderr, flush=True)
-        print(f"부분 stdout:\n{out}", file=sys.stderr, flush=True)
-        print(f"부분 stderr:\n{err}", file=sys.stderr, flush=True)
-        if check:
-            raise CommandTimeoutError(cmd, timeout, out, err) from exc
-        return TimedOutResult(out, err)
+    with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out_file, stderr=err_file,
+                                start_new_session=True)
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            out_file.seek(0)
+            err_file.seek(0)
+            out = text_of(out_file.read())[-4000:]
+            err = text_of(err_file.read())[-4000:]
+            seconds = time.monotonic() - started
+            print(f"[{stamp()}] 타임아웃: {cmd} (제한 {timeout}초, {seconds:.1f}초 경과)\n"
+                  f"부분 stdout:\n{out}\n부분 stderr:\n{err}", file=sys.stderr, flush=True)
+            if check:
+                raise CommandTimeoutError(cmd, timeout, out, err)
+            return TimedOutResult(out, err)
+        out_file.seek(0)
+        err_file.seek(0)
+        stdout = text_of(out_file.read())
+        stderr = text_of(err_file.read())
     seconds = time.monotonic() - started
-    if result.returncode != 0:
-        print(f"[{stamp()}] 실패: {cmd} (종료 코드 {result.returncode}, {seconds:.1f}초 경과)", file=sys.stderr, flush=True)
+    if proc.returncode != 0:
+        print(f"[{stamp()}] 실패: {cmd} (종료 코드 {proc.returncode}, {seconds:.1f}초 경과)", file=sys.stderr, flush=True)
         if check:
-            print(f"stdout:\n{result.stdout[-4000:]}", file=sys.stderr, flush=True)
-            print(f"stderr:\n{result.stderr[-4000:]}", file=sys.stderr, flush=True)
-            raise subprocess.CalledProcessError(result.returncode, args, result.stdout, result.stderr)
+            print(f"stdout:\n{stdout[-4000:]}", file=sys.stderr, flush=True)
+            print(f"stderr:\n{stderr[-4000:]}", file=sys.stderr, flush=True)
+            raise subprocess.CalledProcessError(proc.returncode, args, stdout, stderr)
     else:
         print(f"[{stamp()}] 완료: {cmd} (종료 코드 0, {seconds:.1f}초 경과)", flush=True)
-    return result
-
+    return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
 def dump_sim_diagnostics(udid):
     print(f"[{stamp()}] 진단: 시뮬레이터 상태 {udid}", file=sys.stderr, flush=True)
     for args in (("xcrun", "simctl", "list", "devices", "booted"), ("xcrun", "simctl", "list", "devices", udid)):
@@ -83,7 +91,6 @@ def dump_sim_diagnostics(udid):
             print(f"진단 {' '.join(args)}:\n{(result.stdout or '')[-4000:]}", file=sys.stderr, flush=True)
         except Exception as exc:
             print(f"진단 명령 실패 {' '.join(args)}: {exc}", file=sys.stderr, flush=True)
-
 def rank(name, identifier):
     """iPad 화면 크기 순서. 작을수록 작은 화면이다."""
     text = f"{name} {identifier}".lower()
@@ -98,7 +105,6 @@ def rank(name, identifier):
     if "air" in text:
         return 4
     return 3
-
 def image_size(path):
     values = {}
     for line in run("sips", "-g", "pixelWidth", "-g", "pixelHeight", str(path), timeout=TIMEOUT_FILE).stdout.splitlines():
@@ -106,7 +112,6 @@ def image_size(path):
         if key in ("pixelWidth", "pixelHeight"):
             values[key] = int(value.strip())
     return values["pixelWidth"], values["pixelHeight"]
-
 def read_bmp(path):
     """BMP의 머리와 화소 줄, 색 차례를 읽는다. 24/32비트, 위/아래 어느 쪽부터 저장해도 읽는다.
     sips는 32비트에 BI_BITFIELDS(압축 3)를 쓰므로 그때는 머리의 색 가림값에서 차례를 구한다.
@@ -144,13 +149,11 @@ def read_bmp(path):
             sys.exit(f"{path}: BMP 화소가 모자랍니다")
         return data[start:start + width * step]
     return width, height, step, channels, line
-
 def is_blank_bmp(path):
     """BMP의 모든 화소가 한 색이면 참이다. 줄 끝 채움 바이트는 보지 않는다."""
     width, height, step, _, line = read_bmp(path)
     expected = line(0)[:step] * width
     return all(line(y) == expected for y in range(height))
-
 def scene_rect(path):
     """검은 바탕 위에 그려진 앱 장면의 경계를 찾는다.
     simctl에는 기기를 돌리는 명령이 없어 세로로 든 시뮬레이터 화면을 찍게 된다.
@@ -178,7 +181,6 @@ def scene_rect(path):
     if right < left:
         sys.exit(f"{path}: 앱 장면의 좌우 경계를 찾지 못했습니다")
     return left, top, right - left + 1, bottom - top + 1
-
 def white_edge_ratios(path, left, top, width, height):
     """장면 네 가장자리 4줄에서 순백(모든 채널 250 이상) 화소 비율을 잰다."""
     _, _, step, channels, line = read_bmp(path)
@@ -203,7 +205,6 @@ def white_edge_ratios(path, left, top, width, height):
             counts[side][0] += 1
             counts[side][1] += is_white(pixels, x)
     return {side: white / total for side, (total, white) in counts.items()}
-
 def check_scene_edges(path, left, top, width, height, filename):
     """장면 가장자리에 흰 띠가 남았는지 본다(기준본 4번 「띠 없음」)."""
     ratios = white_edge_ratios(path, left, top, width, height)
@@ -211,7 +212,6 @@ def check_scene_edges(path, left, top, width, height, filename):
     for side, ratio in ratios.items():
         if ratio >= 0.5:
             sys.exit(f"{filename}: {side} 가장자리 4줄이 순백 {ratio:.0%}입니다(띠가 남았습니다)")
-
 def taskbar_edges(path, left, top, width, height):
     """아래 30%에서 폭을 거의 다 덮는 가로 경계 두 줄(작업 표시줄 위와 아래)의 가운데 y를 찾는다.
     작업 표시줄 경계는 장면 폭을 거의 다 덮어 창 아래 끝 같은 다른 경계와 구별된다.
@@ -241,7 +241,6 @@ def taskbar_edges(path, left, top, width, height):
     if len(bands) < 2:
         return None
     return (bands[0][0] + bands[0][-1]) / 2, (bands[1][0] + bands[1][-1]) / 2
-
 def write_crop(path, source, left, top, width, height):
     """장면 경계만큼 잘라 BMP로 다시 쓴다. 아래 줄부터 저장하는 보통 BMP다."""
     _, _, step, channels, line = read_bmp(source)
@@ -268,24 +267,20 @@ def write_crop(path, source, left, top, width, height):
         output.write(header)
         for row in reversed(rows):
             output.write(row)
-
 def is_app_report(name):
     """앱 본체(kaleidoscope-...)의 크래시 리포트 파일 이름인지 본다. 시스템 확장(KaleidoscopePoster-...)은 아니다."""
     return name.endswith(".ips") and name.startswith("kaleidoscope-")
-
 def crash_reports():
     """이 기기에서 방금 난 앱 크래시 리포트 파일 이름을 모은다."""
     if not CRASH_DIR.is_dir():
         return set()
     return {path.name for path in CRASH_DIR.iterdir() if is_app_report(path.name)}
-
 def app_log(udid):
     result = run("xcrun", "simctl", "spawn", udid, "log", "show", "--last", "5m", "--style", "compact",
                  "--predicate", 'processImagePath CONTAINS "kaleidoscope"', check=False, timeout=TIMEOUT_LOG_SHOW)
     if timed_out(result):
         print(f"경고: {udid} 시스템 로그 조회가 {TIMEOUT_LOG_SHOW}초 안에 끝나지 않아 확보한 부분만 씁니다", file=sys.stderr, flush=True)
     return result.stdout or ""
-
 def launch_app(udid, name):
     for attempt in (1, 2):
         result = run("xcrun", "simctl", "launch", udid, BUNDLE_ID, check=False, timeout=TIMEOUT_LAUNCH)
@@ -297,7 +292,6 @@ def launch_app(udid, name):
             print(f"{name}: simctl launch가 실패해({result.returncode}) 앱을 한 번 다시 띄웁니다", flush=True)
             run("xcrun", "simctl", "terminate", udid, BUNDLE_ID, check=False, timeout=TIMEOUT_TERMINATE)
     sys.exit(f"{name}: simctl launch가 두 번 실패했습니다")
-
 def boot_device(udid, name):
     for attempt in (1, 2):
         boot = run("xcrun", "simctl", "boot", udid, check=False, timeout=TIMEOUT_BOOT)
@@ -312,7 +306,6 @@ def boot_device(udid, name):
         run("xcrun", "simctl", "erase", udid, check=False, timeout=TIMEOUT_ERASE)
         time.sleep(5)
     sys.exit(f"{name}: 시뮬레이터 부팅을 두 번 시도했지만 실패했습니다")
-
 def install_app(udid, name, app_path):
     for attempt in (1, 2):
         result = run("xcrun", "simctl", "install", udid, str(app_path), check=False, timeout=TIMEOUT_INSTALL)
@@ -324,7 +317,6 @@ def install_app(udid, name, app_path):
         if attempt == 1:
             print(f"{name}: 앱 설치를 한 번 다시 시도합니다", flush=True)
     sys.exit(f"{name}: 앱 설치를 두 번 시도했지만 실패했습니다")
-
 def list_processes(udid, name):
     for attempt in (1, 2):
         result = run("xcrun", "simctl", "spawn", udid, "launchctl", "list", check=False, timeout=TIMEOUT_LAUNCHCTL_LIST)
@@ -334,7 +326,6 @@ def list_processes(udid, name):
         if attempt == 1:
             print(f"{name}: launchctl list가 시간 제한을 넘어 한 번 다시 부릅니다", flush=True)
     sys.exit(f"{name}: launchctl list가 두 번 모두 시간 제한을 넘었습니다")
-
 def check_launch(device, filename, before_reports, relaunch=True):
     """앱이 떠 있고 새 앱 크래시 리포트와 NoSceneLifecycleAdoption이 없는지 본다."""
     _, name, udid, runtime = device
@@ -366,7 +357,6 @@ def check_launch(device, filename, before_reports, relaunch=True):
         print("\n".join(adoption[-40:]), file=sys.stderr, flush=True)
         sys.exit(f"{name}: 시스템 로그에 NoSceneLifecycleAdoption이 있습니다")
     print(f"{filename}: 기동 판정 통과: {name} {runtime}, 프로세스 생존, 크래시 리포트 없음, NoSceneLifecycleAdoption 없음", flush=True)
-
 def screenshot(udid, filename):
     shot = RAW / f"{filename}.png"
     bmp = RAW / f"{filename}.bmp"
@@ -380,7 +370,6 @@ def screenshot(udid, filename):
             sys.exit(f"{filename}: simctl io screenshot를 두 번 시도했지만 실패했습니다")
     run("sips", "-s", "format", "bmp", str(shot), "--out", str(bmp), timeout=TIMEOUT_FILE)
     return shot, bmp
-
 def shoot_until_filled(udid, filename, attempts, first_delay):
     """한 색이 아닌 화면을 얻을 때까지 20초 간격으로 최대 attempts번 찍는다. 못 얻으면 None."""
     for attempt in range(attempts):
@@ -389,7 +378,6 @@ def shoot_until_filled(udid, filename, attempts, first_delay):
         if not is_blank_bmp(bmp):
             return shot, bmp
     return None
-
 def capture(device, filename):
     _, name, udid, runtime = device
     before_reports = crash_reports()
@@ -454,7 +442,6 @@ def capture(device, filename):
         return gap_pt
     finally:
         run("xcrun", "simctl", "shutdown", udid, check=False, timeout=TIMEOUT_SHUTDOWN)
-
 def main():
     global APP
     if len(sys.argv) < 2:
@@ -492,6 +479,5 @@ def main():
     print(f"작업 표시줄 아래 여백: 작은 iPad {small_gap:.1f}pt, 큰 iPad {large_gap:.1f}pt", flush=True)
     if abs(small_gap - large_gap) > 2:
         sys.exit(f"작업 표시줄 아래 여백이 기기마다 다릅니다({small_gap:.1f}pt != {large_gap:.1f}pt)")
-
 if __name__ == "__main__":
     main()
