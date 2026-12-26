@@ -1,51 +1,34 @@
-//! 미디어 원본과 축소 결과의 메모리 캐시.
-use std::collections::BTreeMap;
+//! 미디어 원본과 축소 결과의 메모리·디스크 캐시.
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Instant, UNIX_EPOCH};
 
-use crate::{
-    app_commands,
-    connections::{self, RequestError},
-    Inner,
-};
+use crate::{app_commands, connections, Inner};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use kaleidoscope_contract::{
     data::{self, HttpMethod, MediaData, MediaRef, MediaSaveSource},
-    errors,
-    registry::ConnectionAccept,
-    CoreError, ErrorCode, PermissionDecl,
+    errors, CoreError, ErrorCode, PermissionDecl,
 };
 
 mod app_icon;
 pub(crate) use app_icon::get as app_icon;
 mod authorization;
 mod blob;
+mod cache;
+mod disk;
 mod range;
+mod remote;
 pub(crate) mod stream;
 mod transform;
+pub(crate) use cache::{now_ms, CacheMeta, Entry, MediaCache};
+use cache::resource_key;
 use transform::{as_data, dimensions, host_from_url, mime_for_path, shrink};
-
-const CACHE_MAX: usize = 128 * 1024 * 1024;
-#[derive(Default)]
-pub(crate) struct MediaCache {
-    items: Mutex<BTreeMap<String, Entry>>,
-}
-#[derive(Clone)]
-struct Entry {
-    bytes: Arc<Vec<u8>>,
-    mime: String,
-    width: Option<u32>,
-    height: Option<u32>,
-    used: Instant,
-}
 
 enum Source {
     File(PathBuf),
-    Connection { name: String, host: String },
-    Http { host: String },
+    Remote(remote::Remote),
 }
 
 fn file_root_error(media: &str, error: CoreError) -> CoreError {
@@ -73,35 +56,6 @@ fn file_path_error(media: &str, error: CoreError) -> CoreError {
         _ => error,
     }
 }
-
-impl MediaCache {
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.items.lock().unwrap().len()
-    }
-    fn get(&self, key: &str) -> Option<Entry> {
-        let mut items = self.items.lock().unwrap();
-        let entry = items.get_mut(key)?;
-        entry.used = Instant::now();
-        Some(entry.clone())
-    }
-    fn put(&self, key: String, entry: Entry) {
-        let mut items = self.items.lock().unwrap();
-        items.insert(key, entry);
-        while items.values().map(|entry| entry.bytes.len()).sum::<usize>() > CACHE_MAX {
-            let Some(key) = items
-                .iter()
-                .min_by_key(|(_, entry)| entry.used)
-                .map(|(key, _)| key.clone())
-            else {
-                break;
-            };
-            items.remove(&key);
-        }
-    }
-}
-
-
 
 fn get_asset(inner: &Arc<Inner>, asset: &str, version: u32, max_px: Option<u32>) -> Result<MediaData, CoreError> {
     if let Some((meta, bytes)) = crate::builtin::bundled_asset(asset, version) {
@@ -181,6 +135,7 @@ fn get_asset(inner: &Arc<Inner>, asset: &str, version: u32, max_px: Option<u32>)
             width,
             height,
             used: Instant::now(),
+            cache: None,
         };
         inner.media_cache.put(original_key, entry.clone());
         entry
@@ -336,6 +291,7 @@ pub(crate) fn get(
                 width,
                 height,
                 used: Instant::now(),
+                cache: None,
             };
             inner.media_cache.put(original_key, entry.clone());
             entry
@@ -377,16 +333,15 @@ pub(crate) fn get(
             )?;
             let host = host_from_url(&info.base_url);
             (
-                format!(
-                    "connection:{}:{}:{}",
-                    info.name,
-                    media.path,
-                    serde_json::to_string(&media.query).unwrap()
+                resource_key(
+                    &format!("connection:{}", info.name),
+                    &media.path,
+                    &media.query,
                 ),
-                Source::Connection {
+                Source::Remote(remote::Remote::Connection {
                     name: info.name,
                     host,
-                },
+                }),
             )
         }
         PermissionDecl::Http {
@@ -400,15 +355,10 @@ pub(crate) fn get(
                 return Err(errors::MEDIA_LOAD_HTTP_PATH_FORBIDDEN(display_path));
             }
             (
-                format!(
-                    "http:{}:{}:{}",
-                    base_url,
-                    media.path,
-                    serde_json::to_string(&media.query).unwrap()
-                ),
-                Source::Http {
+                resource_key(&format!("http:{}", base_url), &media.path, &media.query),
+                Source::Remote(remote::Remote::Http {
                     host: host_from_url(&base_url),
-                },
+                }),
             )
         }
         PermissionDecl::Process { .. } | PermissionDecl::Profiler { .. } | PermissionDecl::Store { .. } => {
@@ -416,118 +366,67 @@ pub(crate) fn get(
         }
     };
     let variant = format!("{key}|{:?}", max_px);
-    if let Some(entry) = inner.media_cache.get(&variant) {
-        return Ok(as_data(&entry));
-    }
     let original_key = format!("{key}|original");
-    let original = if let Some(entry) = inner.media_cache.get(&original_key) {
-        entry
-    } else {
-        let (bytes, mime) = if let Source::File(path) = &source {
-            let file = fs::File::open(path).map_err(|err| {
-                let error = if err.kind() == std::io::ErrorKind::NotFound {
-                    errors::MEDIA_LOAD_FILE_OPEN_NOT_FOUND(&media.path)
-                } else {
-                    errors::MEDIA_LOAD_FILE_OPEN_FAILED(&media.path)
-                };
-                error.and_details(vec![err.to_string()])
-            })?;
-            let mut bytes = Vec::new();
-            file.take(data::MEDIA_MAX_BYTES + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|err| {
+    match source {
+        Source::Remote(remote) => {
+            remote::get(inner, window_id, media, &target, &remote, &key, max_px)
+        }
+        Source::File(path) => {
+            if let Some(entry) = inner.media_cache.get(&variant) {
+                return Ok(as_data(&entry));
+            }
+            let original = if let Some(entry) = inner.media_cache.get(&original_key) {
+                entry
+            } else {
+                let file = fs::File::open(&path).map_err(|err| {
                     let error = if err.kind() == std::io::ErrorKind::NotFound {
-                        errors::MEDIA_LOAD_FILE_READ_NOT_FOUND(&media.path)
+                        errors::MEDIA_LOAD_FILE_OPEN_NOT_FOUND(&media.path)
                     } else {
-                        errors::MEDIA_LOAD_FILE_READ_FAILED(&media.path)
+                        errors::MEDIA_LOAD_FILE_OPEN_FAILED(&media.path)
                     };
                     error.and_details(vec![err.to_string()])
                 })?;
-            (bytes, mime_for_path(&media.path).to_string())
-        } else {
-            let reply = connections::request(
-                inner,
-                window_id,
-                &media.permission,
-                HttpMethod::Get,
-                &media.path,
-                media.query.clone(),
-                None,
-                ConnectionAccept::Bytes,
-            )
-            .map_err(|err| match err {
-                RequestError::Core(err) => err,
-                RequestError::Login(_) => {
-                    let connection = match &source {
-                        Source::Connection { name, .. } => name.as_str(),
-                        Source::Http { .. } => "공개 HTTP",
-                        Source::File(_) => "파일",
-                    };
-                    errors::MEDIA_LOAD_CONNECTION_LOGIN_REQUIRED(&target, connection)
+                let mut bytes = Vec::new();
+                file.take(data::MEDIA_MAX_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|err| {
+                        let error = if err.kind() == std::io::ErrorKind::NotFound {
+                            errors::MEDIA_LOAD_FILE_READ_NOT_FOUND(&media.path)
+                        } else {
+                            errors::MEDIA_LOAD_FILE_READ_FAILED(&media.path)
+                        };
+                        error.and_details(vec![err.to_string()])
+                    })?;
+                if bytes.len() as u64 > data::MEDIA_MAX_BYTES {
+                    return Err(errors::MEDIA_LOAD_DATA_TOO_LARGE(
+                        kaleidoscope_contract::size::format_byte_limit(data::MEDIA_MAX_BYTES),
+                        &target,
+                    ));
                 }
-                RequestError::RateLimited { .. } => match &source {
-                    Source::Connection { name, host } => {
-                        errors::MEDIA_LOAD_CONNECTION_RATE_LIMITED(&target, name)
-                            .and_details(vec![format!("HTTP 429; host={host}")])
-                    }
-                    Source::Http { host } => errors::MEDIA_LOAD_HTTP_RATE_LIMITED(&target)
-                        .and_details(vec![format!("HTTP 429; host={host}")]),
-                    Source::File(_) => unreachable!(),
-                },
-            })?;
-            if !(200..300).contains(&reply.status) {
-                let (error, host) = match &source {
-                    Source::Connection { name, host } => (
-                        errors::MEDIA_LOAD_CONNECTION_RESPONSE_FAILED(&target, name),
-                        host,
-                    ),
-                    Source::Http { host } => {
-                        (errors::MEDIA_LOAD_HTTP_RESPONSE_FAILED(&target), host)
-                    }
-                    Source::File(_) => unreachable!(),
+                let mime = mime_for_path(&media.path).to_string();
+                let (width, height) = dimensions(&bytes, &mime);
+                let entry = Entry {
+                    bytes: Arc::new(bytes),
+                    mime,
+                    width,
+                    height,
+                    used: Instant::now(),
+                    cache: None,
                 };
-                return Err(error.and_details(vec![format!("HTTP {}; host={host}", reply.status)]));
+                inner.media_cache.put(original_key, entry.clone());
+                entry
+            };
+            let result = if let Some(max) = max_px {
+                shrink(&original, max, &target)?
+            } else {
+                original.clone()
+            };
+            if !Arc::ptr_eq(&original.bytes, &result.bytes) {
+                inner.media_cache.put(variant, result.clone());
             }
-            let bytes = STANDARD
-                .decode(reply.data_base64.unwrap_or_default())
-                .map_err(|detail| {
-                    let error = match &source {
-                        Source::Connection { name, .. } => {
-                            errors::MEDIA_LOAD_CONNECTION_DATA_INVALID(&target, name)
-                        }
-                        Source::Http { .. } => errors::MEDIA_LOAD_HTTP_DATA_INVALID(&target),
-                        Source::File(_) => unreachable!(),
-                    };
-                    error.and_details(vec![detail.to_string()])
-                })?;
-            (bytes, reply.mime)
-        };
-        if bytes.len() as u64 > data::MEDIA_MAX_BYTES {
-            return Err(errors::MEDIA_LOAD_DATA_TOO_LARGE(
-                kaleidoscope_contract::size::format_byte_limit(data::MEDIA_MAX_BYTES),
-                &target,
-            ));
+            Ok(as_data(&result))
         }
-        let (width, height) = dimensions(&bytes, &mime);
-        let entry = Entry {
-            bytes: Arc::new(bytes),
-            mime,
-            width,
-            height,
-            used: Instant::now(),
-        };
-        inner.media_cache.put(original_key, entry.clone());
-        entry
-    };
-    let result = if let Some(max) = max_px {
-        shrink(&original, max, &target)?
-    } else {
-        original.clone()
-    };
-    if !Arc::ptr_eq(&original.bytes, &result.bytes) {
-        inner.media_cache.put(variant, result.clone());
     }
-    Ok(as_data(&result))
 }
 
 /// `data.media.save`의 결과. `location`은 호스트가 대화상자 없이 스스로 고른 위치의 표시 이름이다.

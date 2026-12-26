@@ -68,6 +68,7 @@ fn core_with(host: Arc<dyn Host>, definitions: Vec<String>) -> (TempDir, Arc<Cor
         Core::open(
             CoreConfig {
                 media_origin: None,
+                cache_dir: None,
                 embedded_server: None,
                 data_dir: temp.path().to_path_buf(),
                 seed_definitions: definitions,

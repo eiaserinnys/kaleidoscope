@@ -756,6 +756,7 @@ fn returning_to_the_local_server_reports_the_closed_shell_consent() {
         Core::open_with_client(
             CoreConfig {
                 media_origin: None,
+                cache_dir: None,
                 data_dir: temp.path().into(),
                 seed_definitions: vec![],
                 server_url: "https://remote.test".into(),

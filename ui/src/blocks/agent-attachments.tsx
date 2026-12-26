@@ -66,7 +66,19 @@ export function PendingAttachment({ attachment, onPreview }: { attachment: Draft
   return <div className="ks-agent-attachment-chip"><span className="ks-agent-attachment-chip-preview"><FileIcon /></span><span className="ks-agent-attachment-name">{attachment.name}</span></div>;
 }
 
-const attachmentCache = new Map<string, Promise<string>>();
+type AttachmentContent = { mime: string; data_base64: string };
+const attachmentCache = new Map<string, Promise<AttachmentContent>>();
+
+function attachmentLoad(key: string, load: () => Promise<AttachmentContent>): Promise<AttachmentContent> {
+  const cached = attachmentCache.get(key);
+  if (cached) return cached;
+  const promise = load().catch((error) => {
+    if (attachmentCache.get(key) === promise) attachmentCache.delete(key);
+    throw error;
+  });
+  attachmentCache.set(key, promise);
+  return promise;
+}
 
 export function HistoryAttachmentView({ attachment, cacheKey, load, onPreview }: {
   attachment: ConversationAttachment; cacheKey: readonly unknown[];
@@ -80,20 +92,17 @@ export function HistoryAttachmentView({ attachment, cacheKey, load, onPreview }:
   const key = JSON.stringify(cacheKey);
   useEffect(() => {
     if (!attachment.mime.startsWith("image/")) return;
-    let promise = attachmentCache.get(key);
-    if (!promise) {
-      promise = loadRef.current()
-        .then((reply) => `data:${baseMime(reply.mime)};base64,${reply.data_base64}`);
-      attachmentCache.set(key, promise);
-    }
     let active = true;
-    promise.then((value) => { if (active) setSrc(value); }, () => { if (active) setFailed(true); });
+    attachmentLoad(key, () => loadRef.current()).then(
+      (reply) => { if (active) setSrc(`data:${baseMime(reply.mime)};base64,${reply.data_base64}`); },
+      () => { if (active) setFailed(true); },
+    );
     return () => { active = false; };
   }, [attachment.mime, key]);
 
   const open = (trigger: HTMLElement) => onPreview({
     source: { kind: "later", load: async () => {
-      const reply = await loadRef.current();
+      const reply = await attachmentLoad(key, () => loadRef.current());
       return { kind: "bytes", mime: reply.mime, data_base64: reply.data_base64 };
     } },
     name: attachment.name,

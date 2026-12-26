@@ -205,6 +205,7 @@ fn web_commands_validate_and_delegate_and_emit_updates() {
     let core = Core::open(
         CoreConfig {
             media_origin: None,
+            cache_dir: None,
             embedded_server: None,
             data_dir: data.path().into(),
             seed_definitions: vec![
@@ -406,6 +407,7 @@ fn web_detaches_when_definition_loses_web_block() {
     let core = Core::open(
         CoreConfig {
             media_origin: None,
+            cache_dir: None,
             embedded_server: None,
             data_dir: data.path().into(),
             seed_definitions: vec![test_definition(include_str!(
@@ -442,6 +444,7 @@ fn removing_desktop_detaches_only_its_web_windows() {
     let core = Core::open(
         CoreConfig {
             media_origin: None,
+            cache_dir: None,
             embedded_server: None,
             data_dir: data.path().into(),
             seed_definitions: vec![test_definition(include_str!(

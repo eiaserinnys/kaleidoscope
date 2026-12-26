@@ -67,6 +67,7 @@ pub(super) fn get(
             width,
             height,
             used: Instant::now(),
+            cache: None,
         };
         inner.media_cache.put(original_key, entry.clone());
         entry

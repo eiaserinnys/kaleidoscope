@@ -81,6 +81,7 @@ pub(super) fn shrink(entry: &Entry, max: u32, media: &str) -> Result<Entry, Core
         width: Some(width),
         height: Some(height),
         used: Instant::now(),
+        cache: None,
     })
 }
 pub(super) fn as_data(entry: &Entry) -> MediaData {

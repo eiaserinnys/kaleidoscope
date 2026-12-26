@@ -372,6 +372,7 @@ mod tests {
     fn config(dir: &std::path::Path) -> CoreConfig {
         CoreConfig {
             media_origin: None,
+            cache_dir: None,
             data_dir: dir.into(),
             seed_definitions: vec![],
             server_url: "https://remote.example".into(),
@@ -546,6 +547,7 @@ mod preferences_switch_tests {
         let core = crate::Core::open(
             CoreConfig {
                 media_origin: None,
+                cache_dir: None,
                 data_dir: dir.path().into(),
                 seed_definitions: vec![],
                 server_url: "https://example.test".into(),

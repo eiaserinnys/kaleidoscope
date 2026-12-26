@@ -32,6 +32,28 @@ pub(crate) struct Client {
     pub(crate) profiler: crate::profiler::Profiler,
 }
 
+pub(crate) struct AttachmentResponse {
+    pub not_modified: bool,
+    pub name: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+    pub cache_control: Option<String>,
+    pub etag: Option<String>,
+}
+
+fn header_joined(
+    headers: &reqwest::header::HeaderMap,
+    name: reqwest::header::HeaderName,
+) -> Option<String> {
+    let joined = headers
+        .get_all(name)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!joined.trim().is_empty()).then_some(joined)
+}
+
 impl Client {
     pub fn restore(
         inner: &Arc<Inner>,
@@ -217,18 +239,47 @@ impl Client {
         }
     }
 
+    #[allow(dead_code)]
     pub fn bytes(&self, path: &str) -> Result<(String, String, Vec<u8>), CoreError> {
+        let response = self.attachment(path, None)?;
+        Ok((response.name, response.mime, response.bytes))
+    }
+
+    pub(crate) fn attachment(
+        &self,
+        path: &str,
+        if_none_match: Option<&str>,
+    ) -> Result<AttachmentResponse, CoreError> {
         let target = self.network_target(&reqwest::Method::GET, path);
         let started = Instant::now();
-        let mut response = self.status(self.send(
+        let response = self.send_with_header(
             reqwest::Method::GET,
             path,
             &BTreeMap::new(),
             None,
             false,
             None,
-        )?)?;
+            if_none_match.map(|value| ("If-None-Match", value)),
+        )?;
         let status = response.status().as_u16();
+        let cache_control = header_joined(response.headers(), reqwest::header::CACHE_CONTROL);
+        let etag = response
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        if status == 304 {
+            self.record_network(&target, 304, 0, started);
+            return Ok(AttachmentResponse {
+                not_modified: true,
+                name: String::new(),
+                mime: String::new(),
+                bytes: Vec::new(),
+                cache_control,
+                etag,
+            });
+        }
         let mime = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -259,6 +310,7 @@ impl Client {
                     })
             })
             .unwrap_or_else(|| "첨부".into());
+        let mut response = self.status(response)?;
         let mut bytes = Vec::new();
         (&mut response)
             .take(kaleidoscope_contract::AGENT_ATTACHMENT_MAX_BYTES + 1)
@@ -278,7 +330,14 @@ impl Client {
                 ),
             );
         }
-        Ok((name, mime, bytes))
+        Ok(AttachmentResponse {
+            not_modified: false,
+            name,
+            mime,
+            bytes,
+            cache_control,
+            etag,
+        })
     }
 
     fn network_target(&self, method: &reqwest::Method, path: &str) -> String {
@@ -320,6 +379,20 @@ impl Client {
         stream: bool,
         cursor: Option<&str>,
     ) -> Result<reqwest::blocking::Response, CoreError> {
+        self.send_with_header(method, path, query, body, stream, cursor, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_with_header(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &BTreeMap<String, String>,
+        body: Option<Value>,
+        stream: bool,
+        cursor: Option<&str>,
+        extra_header: Option<(&str, &str)>,
+    ) -> Result<reqwest::blocking::Response, CoreError> {
         if !valid_request_path(path)
             || (!self.info.paths.is_empty() && !self.info.paths.iter().any(|p| path.starts_with(p)))
         {
@@ -344,6 +417,9 @@ impl Client {
             }
             if let Some(cursor) = cursor {
                 request = request.header("Last-Event-ID", cursor);
+            }
+            if let Some((name, value)) = extra_header {
+                request = request.header(name, value);
             }
             request.send().map_err(|error| self.request_failed(error))
         };

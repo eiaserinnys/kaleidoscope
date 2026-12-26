@@ -457,6 +457,7 @@ pub fn run() {
         .setup(|app| {
             app.manage(close::CloseState::default());
             let data_dir = app.path().app_data_dir()?;
+            let cache_dir = app.path().app_cache_dir().ok();
             let device_name = device_name();
             // iPad는 원격 서버에만 붙는다. 내장 오케스트레이터를 띄우지 않는다.
             #[cfg(not(target_os = "ios"))]
@@ -505,6 +506,7 @@ pub fn run() {
                         ))
                     },
                     embedded_server,
+                    cache_dir,
                     data_dir,
                     seed_definitions: vec![],
                     server_url: SERVER_URL.into(),

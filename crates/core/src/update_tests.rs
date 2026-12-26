@@ -35,6 +35,7 @@ fn core(dir: &TempDir, host: Arc<FakeHost>) -> Core {
     Core::open(
         CoreConfig {
             media_origin: None,
+            cache_dir: None,
             embedded_server: None,
             data_dir: dir.path().into(),
             seed_definitions: vec![],

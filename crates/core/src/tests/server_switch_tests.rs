@@ -17,6 +17,7 @@ fn expired_or_missing_pairing_returns_to_embedded_without_restart() {
         let core = Core::open_with_client(
             CoreConfig {
                 media_origin: None,
+                cache_dir: None,
                 data_dir: temp.path().into(),
                 seed_definitions: vec![],
                 server_url: "https://remote.test".into(),
