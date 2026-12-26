@@ -22,7 +22,7 @@ class FakeProcess:
 
     def wait(self, timeout=None):
         self.wait_calls.append(timeout)
-        if len(self.wait_calls) == 1 and self.behavior.get("timeout"):
+        if len(self.wait_calls) <= self.behavior.get("wait_timeouts", 1 if self.behavior.get("timeout") else 0):
             raise subprocess.TimeoutExpired(self.args, timeout)
         self.returncode = self.behavior.get("returncode", 0)
         return self.returncode
@@ -99,6 +99,22 @@ class RunTests(unittest.TestCase):
         self.assertTrue(result.timed_out)
         self.assertEqual(result.stdout, "남은 출력")
         self.assertIn("타임아웃", stderr.getvalue())
+
+    def test_timeout_when_process_survives_kill_wait_still_returns(self):
+        def handler(args, kwargs):
+            return {"timeout": True, "wait_timeouts": 2, "stdout": "덜 끝난 출력".encode()}
+
+        fake = FakeSubprocess(handler)
+        stderr = io.StringIO()
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                mock.patch.object(ios_sim_check.os, "killpg") as killpg, \
+                contextlib.redirect_stderr(stderr):
+            with self.assertRaises(ios_sim_check.CommandTimeoutError) as caught:
+                ios_sim_check.run("xcrun", "simctl", "install", "UDID", timeout=8)
+        killpg.assert_called_once_with(4321, signal.SIGKILL)
+        self.assertEqual(fake.processes[0].wait_calls, [8, ios_sim_check.KILL_WAIT])
+        self.assertIn("끝나지 않았습니다", stderr.getvalue())
+        self.assertIn("덜 끝난 출력", caught.exception.stdout)
 
     def test_nonzero_exit_raises_when_checking(self):
         def handler(args, kwargs):

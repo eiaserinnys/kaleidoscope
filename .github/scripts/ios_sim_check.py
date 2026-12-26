@@ -27,6 +27,7 @@ TIMEOUT_LOG_SHOW = 60
 TIMEOUT_SCREENSHOT = 60
 TIMEOUT_FILE = 60
 TIMEOUT_DIAGNOSTIC = 20
+KILL_WAIT = 5
 class CommandTimeoutError(Exception):
     def __init__(self, cmd, timeout, stdout, stderr):
         super().__init__(f"명령이 {timeout}초 안에 끝나지 않았습니다: {cmd}")
@@ -58,7 +59,11 @@ def run(*args, check=True, timeout=120):
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            proc.wait()
+            try:
+                proc.wait(timeout=KILL_WAIT)
+            except subprocess.TimeoutExpired:
+                print(f"[{stamp()}] 경고: {cmd} 프로세스가 SIGKILL 뒤 {KILL_WAIT}초 안에 끝나지 않았습니다",
+                      file=sys.stderr, flush=True)
             out_file.seek(0)
             err_file.seek(0)
             out = text_of(out_file.read())[-4000:]
