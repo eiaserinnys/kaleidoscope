@@ -15,6 +15,7 @@ fn comment_capture_unshared_window_marks_png_without_enabling_share() {
     });
     let core = Core::open_with_client(CoreConfig {
         media_origin: None, embedded_server: None, data_dir: temp.path().into(),
+        cache_dir: None,
         seed_definitions: vec![test_definition(MD_EDITOR)],
         server_url: "http://127.0.0.1:4219".into(), device_name: "시험".into(),
     }, host, registry_client()).unwrap();
@@ -63,6 +64,7 @@ fn comment_capture_web_surface_offsets_and_scales_point() {
     });
     let core = Core::open_with_client(CoreConfig {
         media_origin: None, embedded_server: None, data_dir: temp.path().into(),
+        cache_dir: None,
         seed_definitions: vec![test_definition(WEB_BROWSER)],
         server_url: "http://127.0.0.1:4219".into(), device_name: "시험".into(),
     }, host.clone(), registry_client()).unwrap();
@@ -138,6 +140,7 @@ fn client_context_preserves_skipped_capture_and_request_identity() {
     });
     let core = Core::open_with_client(CoreConfig {
         media_origin: None,
+        cache_dir: None,
         embedded_server: None, data_dir: temp.path().into(),
         seed_definitions: vec![client.to_string(), test_definition(MD_EDITOR)],
         server_url: "http://127.0.0.1:4219".into(), device_name: "시험".into(),
@@ -196,6 +199,7 @@ fn client_context_keeps_only_latest_request_and_clears_committed_content() {
     });
     let core = Core::open_with_client(CoreConfig {
         media_origin: None,
+        cache_dir: None,
         embedded_server: None, data_dir: temp.path().into(),
         seed_definitions: vec![client.to_string(), test_definition(MD_EDITOR)],
         server_url: "http://127.0.0.1:4219".into(), device_name: "시험".into(),
@@ -247,6 +251,7 @@ fn attachment_limit_discards_unused_isolated_capture_before_next_send() {
     let core = Core::open_with_client(
         CoreConfig {
             media_origin: None,
+            cache_dir: None,
             embedded_server: None,
             data_dir: temp.path().join("data"),
             seed_definitions: vec![test_definition(MD_EDITOR)],

@@ -25,6 +25,7 @@ fn web_core(data: &Path, definition: Value, host: &Arc<HostWithWeb>) -> Core {
     Core::open(
         CoreConfig {
             media_origin: None,
+            cache_dir: None,
             embedded_server: None,
             data_dir: data.into(),
             seed_definitions: vec![definition.to_string()],

@@ -247,6 +247,7 @@ fn two_cores_sync_shortcut_through_embedded_server_and_restart() {
     let host = Arc::new(FakeHost::default());
     let first_config = || CoreConfig {
         media_origin: None,
+        cache_dir: None,
         data_dir: first_dir.clone(),
         seed_definitions: vec![],
         server_url: url.clone(),
@@ -259,6 +260,7 @@ fn two_cores_sync_shortcut_through_embedded_server_and_restart() {
     };
     let second_config = || CoreConfig {
         media_origin: None,
+        cache_dir: None,
         data_dir: second_dir.clone(),
         seed_definitions: vec![],
         server_url: url.clone(),
@@ -744,6 +746,7 @@ fn another_core_keeps_synced_share_baselines_after_local_opt_in() {
         Core::open(
             CoreConfig {
                 media_origin: None,
+                cache_dir: None,
                 embedded_server: None,
                 data_dir: data_dir.to_path_buf(),
                 seed_definitions: vec![test_definition(MD_EDITOR)],

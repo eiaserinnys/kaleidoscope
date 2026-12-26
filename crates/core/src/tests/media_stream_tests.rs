@@ -26,6 +26,7 @@ fn setup_with_origin(
     let core = Core::open(
         CoreConfig {
             media_origin: origin,
+            cache_dir: None,
             embedded_server: None,
             data_dir: data.to_path_buf(),
             seed_definitions: vec![definition],
@@ -507,6 +508,7 @@ fn blob_setup(data: &Path, definitions: Vec<String>) -> Core {
     Core::open(
         CoreConfig {
             media_origin: Some(ORIGIN.into()),
+            cache_dir: None,
             embedded_server: None,
             data_dir: data.to_path_buf(),
             seed_definitions: definitions,

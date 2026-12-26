@@ -251,6 +251,7 @@ async fn run() -> Result<(), String> {
         .map_err(|_| "--ui-origin 값이 올바르지 않습니다".to_string())?;
     let config = CoreConfig {
         media_origin: Some(args.ui_origin.clone()),
+        cache_dir: None,
         embedded_server: Some(kaleidoscope_core::EmbeddedServerInfo {
             server_url: embedded.server_url.clone(),
             device_id: embedded.device_id.clone(),

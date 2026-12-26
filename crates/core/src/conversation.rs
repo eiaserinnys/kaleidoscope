@@ -1,5 +1,9 @@
 //! 대화 명령을 창의 제공자와 저장소에 연결한다.
-use crate::{conversation_context::Context, Inner};
+use crate::{
+    conversation_context::{entry_attached, Context},
+    media::{now_ms, CacheMeta, Entry},
+    Inner,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use kaleidoscope_contract::{
     conversation::{
@@ -9,7 +13,12 @@ use kaleidoscope_contract::{
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
 
 pub(crate) fn handle(inner: &Arc<Inner>, request: CoreRequest) -> Result<CoreReply, CoreError> {
     let window = match &request {
@@ -214,6 +223,45 @@ pub(crate) fn handle(inner: &Arc<Inner>, request: CoreRequest) -> Result<CoreRep
             attachment_id,
             ..
         } => {
+            if is_open {
+                let dir = attachment_dir(inner, &item_id, &attachment_id);
+                if let Some(existing) = existing_attachment(&dir) {
+                    open_attachment_file(inner, &existing)?;
+                    return Ok(CoreReply::ConversationAttachmentOpen {});
+                }
+            }
+            let mut prefetched = None;
+            if let Some(thread_id) = peek_thread_id(&ctx, inner, &namespace) {
+                let key = attachment_cache_key(
+                    &ctx.client.info.name,
+                    &thread_id,
+                    &item_id,
+                    &attachment_id,
+                );
+                if let Some(entry) = inner.media_cache.get(&key) {
+                    if entry
+                        .cache
+                        .as_ref()
+                        .is_some_and(|meta| meta.fresh(now_ms()))
+                    {
+                        let name = entry
+                            .cache
+                            .as_ref()
+                            .and_then(|meta| meta.filename.clone())
+                            .unwrap_or_else(|| "첨부".into());
+                        return respond_attachment(
+                            inner,
+                            is_open,
+                            &item_id,
+                            &attachment_id,
+                            name,
+                            entry.mime.clone(),
+                            &entry.bytes,
+                        );
+                    }
+                    prefetched = Some((key, entry));
+                }
+            }
             let thread = ctx.thread(inner, &namespace)?.ok_or_else(|| {
                 kaleidoscope_contract::errors::CONV_CONVERSATION_ATTACHMENT_THREAD_NOT_FOUND(
                     &ctx.workspace.name,
@@ -227,42 +275,258 @@ pub(crate) fn handle(inner: &Arc<Inner>, request: CoreRequest) -> Result<CoreRep
                 "attachments",
                 &attachment_id,
             ])?;
-            let (name, mime, bytes) = ctx.client.bytes(&path)?;
-            if is_open {
-                let name = crate::attachment::safe_attachment_name(&name);
-                let key = format!(
-                    "{:x}",
-                    Sha256::digest(format!("{item_id}\0{attachment_id}").as_bytes())
+            let cache_key = attachment_cache_key(
+                &ctx.client.info.name,
+                &thread.id,
+                &item_id,
+                &attachment_id,
+            );
+            let cached = match prefetched {
+                Some((key, entry)) if key == cache_key => Some(entry),
+                _ => inner.media_cache.get(&cache_key),
+            };
+            if let Some(entry) = cached
+                .as_ref()
+                .filter(|entry| {
+                    entry
+                        .cache
+                        .as_ref()
+                        .is_some_and(|meta| meta.fresh(now_ms()))
+                })
+            {
+                let name = entry
+                    .cache
+                    .as_ref()
+                    .and_then(|meta| meta.filename.clone())
+                    .unwrap_or_else(|| "첨부".into());
+                return respond_attachment(
+                    inner,
+                    is_open,
+                    &item_id,
+                    &attachment_id,
+                    name,
+                    entry.mime.clone(),
+                    &entry.bytes,
                 );
-                let dir = inner.data_dir.join("attachments").join(key);
-                std::fs::create_dir_all(&dir).map_err(|e| {
-                    kaleidoscope_contract::errors::CONV_CONVERSATION_ATTACHMENT_WRITE_FAILED(&name)
-                        .and_details(vec![e.to_string()])
-                })?;
-                let path = dir.join(&name);
-                std::fs::write(&path, bytes).map_err(|e| {
-                    kaleidoscope_contract::errors::CONV_CONVERSATION_ATTACHMENT_WRITE_FAILED(&name)
-                        .and_details(vec![e.to_string()])
-                })?;
-                if crate::attachment::should_reveal(&name) {
-                    inner.attachment_opener.reveal(&path)
-                } else {
-                    inner.attachment_opener.open(&path)
-                }
-                .map_err(|e| {
-                    kaleidoscope_contract::errors::CONV_CONVERSATION_ATTACHMENT_OPEN_FAILED(&name)
-                        .and_details(vec![e.to_string()])
-                })?;
-                return Ok(CoreReply::ConversationAttachmentOpen {});
             }
-            Ok(CoreReply::ConversationAttachment {
+            let stale = cached;
+            let if_none_match = stale
+                .as_ref()
+                .and_then(|entry| entry.cache.as_ref())
+                .and_then(|meta| meta.etag.clone());
+            let response = ctx.client.attachment(&path, if_none_match.as_deref())?;
+            if response.not_modified {
+                let Some(stale) = stale else {
+                    return Err(
+                        kaleidoscope_contract::errors::CONV_HTTP_RESPONSE_INVALID(
+                            &ctx.client.info.name,
+                            "304 응답에 재사용할 캐시가 없습니다",
+                        ),
+                    );
+                };
+                let mut meta = stale.cache.clone().unwrap_or_else(|| {
+                    CacheMeta::from_response(None, None, &stale.mime, now_ms(), true, None)
+                });
+                let content_type = if response.mime.trim().is_empty() {
+                    None
+                } else {
+                    Some(response.mime.as_str())
+                };
+                meta.apply_revalidation(
+                    response.cache_control.as_deref(),
+                    response.etag.as_deref(),
+                    content_type,
+                    now_ms(),
+                );
+                meta.size = stale.bytes.len() as u64;
+                inner.media_cache.update_cached(&cache_key, meta.clone());
+                let mime = if meta.content_type.trim().is_empty() {
+                    stale.mime.clone()
+                } else {
+                    meta.content_type.clone()
+                };
+                let name = meta.filename.clone().unwrap_or_else(|| "첨부".into());
+                return respond_attachment(
+                    inner,
+                    is_open,
+                    &item_id,
+                    &attachment_id,
+                    name,
+                    mime,
+                    &stale.bytes,
+                );
+            }
+            let name = response.name;
+            let mime = response.mime;
+            let mut meta = CacheMeta::from_response(
+                response.cache_control.as_deref(),
+                response.etag.as_deref(),
+                &mime,
+                now_ms(),
+                true,
+                Some(name.clone()),
+            );
+            meta.size = response.bytes.len() as u64;
+            let entry = Entry {
+                bytes: Arc::new(response.bytes),
+                mime: mime.clone(),
+                width: None,
+                height: None,
+                used: Instant::now(),
+                cache: Some(meta),
+            };
+            if entry
+                .cache
+                .as_ref()
+                .is_none_or(|meta| !meta.no_store)
+            {
+                inner.media_cache.put(cache_key, entry.clone());
+            } else {
+                inner.media_cache.remove(&cache_key);
+            }
+            respond_attachment(
+                inner,
+                is_open,
+                &item_id,
+                &attachment_id,
                 name,
                 mime,
-                data_base64: STANDARD.encode(bytes),
-            })
+                &entry.bytes,
+            )
         }
         _ => Err(kaleidoscope_contract::errors::CONV_CONVERSATION_FEATURE_UNAVAILABLE()),
     }
+}
+
+fn peek_thread_id(ctx: &Context, inner: &Arc<Inner>, namespace: &str) -> Option<String> {
+    let stored = ctx.read(inner, &ctx.provider.thread_entry).ok()?;
+    if !stored.exists || stored.content.is_null() {
+        return None;
+    }
+    let value = &stored.content;
+    let id = value.get("thread_id").and_then(Value::as_str)?;
+    let connection_ok =
+        value.get("connection").and_then(Value::as_str) == Some(ctx.client.info.name.as_str());
+    if entry_attached(value) {
+        return connection_ok.then(|| id.to_string());
+    }
+    if !connection_ok
+        || value.get("namespace").and_then(Value::as_str) != Some(namespace)
+        || value.get("external_key").and_then(Value::as_str)
+            != Some(ctx.workspace.id.as_str())
+    {
+        return None;
+    }
+    Some(id.to_string())
+}
+
+fn attachment_cache_key(
+    connection: &str,
+    thread_id: &str,
+    item_id: &str,
+    attachment_id: &str,
+) -> String {
+    format!("conversation:{connection}:{thread_id}:{item_id}:{attachment_id}")
+}
+
+fn attachment_dir(inner: &Arc<Inner>, item_id: &str, attachment_id: &str) -> PathBuf {
+    let key = format!(
+        "{:x}",
+        Sha256::digest(format!("{item_id}\0{attachment_id}").as_bytes())
+    );
+    inner.data_dir.join("attachments").join(key)
+}
+
+fn existing_attachment(dir: &Path) -> Option<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| !name.starts_with('.'))
+        })
+        .collect();
+    files.sort();
+    files.into_iter().next()
+}
+
+fn open_attachment_file(inner: &Arc<Inner>, path: &Path) -> Result<(), CoreError> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("첨부");
+    if crate::attachment::should_reveal(name) {
+        inner.attachment_opener.reveal(path)
+    } else {
+        inner.attachment_opener.open(path)
+    }
+    .map_err(|error| {
+        kaleidoscope_contract::errors::CONV_CONVERSATION_ATTACHMENT_OPEN_FAILED(name)
+            .and_details(vec![error.to_string()])
+    })
+}
+
+fn write_attachment_file(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, CoreError> {
+    let name = crate::attachment::safe_attachment_name(name);
+    std::fs::create_dir_all(dir).map_err(|error| {
+        kaleidoscope_contract::errors::CONV_CONVERSATION_ATTACHMENT_WRITE_FAILED(&name)
+            .and_details(vec![error.to_string()])
+    })?;
+    let target = dir.join(&name);
+    let temp = dir.join(format!(
+        ".kaleidoscope-{}.tmp",
+        uuid::Uuid::new_v4()
+    ));
+    if let Err(error) = std::fs::write(&temp, bytes) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(
+            kaleidoscope_contract::errors::CONV_CONVERSATION_ATTACHMENT_WRITE_FAILED(&name)
+                .and_details(vec![error.to_string()]),
+        );
+    }
+    if let Err(error) = std::fs::rename(&temp, &target) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(
+            kaleidoscope_contract::errors::CONV_CONVERSATION_ATTACHMENT_WRITE_FAILED(&name)
+                .and_details(vec![error.to_string()]),
+        );
+    }
+    Ok(target)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn respond_attachment(
+    inner: &Arc<Inner>,
+    is_open: bool,
+    item_id: &str,
+    attachment_id: &str,
+    name: String,
+    mime: String,
+    bytes: &[u8],
+) -> Result<CoreReply, CoreError> {
+    if is_open {
+        let dir = attachment_dir(inner, item_id, attachment_id);
+        if let Some(existing) = existing_attachment(&dir) {
+            open_attachment_file(inner, &existing)?;
+            return Ok(CoreReply::ConversationAttachmentOpen {});
+        }
+        let path = write_attachment_file(&dir, &name, bytes)?;
+        open_attachment_file(inner, &path)?;
+        return Ok(CoreReply::ConversationAttachmentOpen {});
+    }
+    Ok(CoreReply::ConversationAttachment {
+        name,
+        mime,
+        data_base64: STANDARD.encode(bytes),
+    })
 }
 
 fn get_resources(

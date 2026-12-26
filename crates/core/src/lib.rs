@@ -216,6 +216,7 @@ pub struct EmbeddedServerInfo {
 
 pub struct CoreConfig {
     pub media_origin: Option<String>,
+    pub cache_dir: Option<PathBuf>,
     pub embedded_server: Option<EmbeddedServerInfo>,
     pub data_dir: PathBuf,
     pub seed_definitions: Vec<String>,
@@ -562,7 +563,7 @@ impl Core {
             connections: Mutex::new(Vec::new()),
             login_store,
             login_in_progress: Mutex::new(HashSet::new()),
-            media_cache: media::MediaCache::default(),
+            media_cache: media::MediaCache::new(config.cache_dir),
         });
         process_host::initialize_window_storage_archive(&inner);
         storage::start_flusher(&inner);

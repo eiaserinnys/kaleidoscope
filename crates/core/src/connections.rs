@@ -67,6 +67,38 @@ impl From<CoreError> for RequestError {
     }
 }
 
+#[derive(Default, Clone, Debug)]
+pub(crate) struct CacheHeaders {
+    pub cache_control: Option<String>,
+    pub etag: Option<String>,
+}
+
+pub(crate) struct ConnectionResponse {
+    pub reply: ConnectionReply,
+    pub cache_headers: CacheHeaders,
+}
+
+fn header_ci(headers: &std::collections::BTreeMap<String, String>, name: &str) -> Option<String> {
+    headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn header_joined(
+    headers: &reqwest::header::HeaderMap,
+    name: reqwest::header::HeaderName,
+) -> Option<String> {
+    let joined = headers
+        .get_all(name)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!joined.trim().is_empty()).then_some(joined)
+}
+
 pub(crate) fn request(
     inner: &Arc<Inner>,
     window_id: &str,
@@ -77,6 +109,24 @@ pub(crate) fn request(
     body: Option<serde_json::Value>,
     accept: ConnectionAccept,
 ) -> Result<ConnectionReply, RequestError> {
+    request_with_cache_headers(
+        inner, window_id, permission, method, path, query, body, accept, None,
+    )
+    .map(|response| response.reply)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn request_with_cache_headers(
+    inner: &Arc<Inner>,
+    window_id: &str,
+    permission: &str,
+    method: HttpMethod,
+    path: &str,
+    query: std::collections::BTreeMap<String, String>,
+    body: Option<serde_json::Value>,
+    accept: ConnectionAccept,
+    if_none_match: Option<&str>,
+) -> Result<ConnectionResponse, RequestError> {
     let is_profiler = {
         let state = inner.state.lock().unwrap();
         let window = state
@@ -94,8 +144,12 @@ pub(crate) fn request(
             .any(|decl| matches!(decl, PermissionDecl::Profiler { id, .. } if id == permission))
     };
     if is_profiler {
-        return crate::profiler::request(inner, method, path, &query, body)
-            .map_err(RequestError::Core);
+        let reply = crate::profiler::request(inner, method, path, &query, body)
+            .map_err(RequestError::Core)?;
+        return Ok(ConnectionResponse {
+            reply,
+            cache_headers: CacheHeaders::default(),
+        });
     }
     let public = {
         let state = inner.state.lock().unwrap();
@@ -128,12 +182,29 @@ pub(crate) fn request(
         } else {
             data::SOURCE_MAX_BYTES
         };
-        let response = kaleidoscope_data::public_http::get(&base_url, &paths, path, &query, limit)
-            .map_err(|detail| {
-                let mut error = errors::CONN_REQUEST_PUBLIC_HTTP_FAILED();
-                error.details.push(detail);
-                RequestError::Core(error)
-            })?;
+        let mut headers = std::collections::BTreeMap::new();
+        if let Some(etag) = if_none_match {
+            headers.insert("If-None-Match".to_string(), etag.to_string());
+        }
+        let response = kaleidoscope_data::public_http::request_typed(
+            &base_url,
+            &paths,
+            path,
+            &query,
+            HttpMethod::Get,
+            &headers,
+            None,
+            limit,
+        )
+        .map_err(|detail| {
+            let mut error = errors::CONN_REQUEST_PUBLIC_HTTP_FAILED();
+            error.details.push(detail.to_string());
+            RequestError::Core(error)
+        })?;
+        let cache_headers = CacheHeaders {
+            cache_control: header_ci(&response.headers, "cache-control"),
+            etag: header_ci(&response.headers, "etag"),
+        };
         let mut reply = ConnectionReply {
             status: response.status,
             rate_limit: response.rate_limit,
@@ -156,7 +227,10 @@ pub(crate) fn request(
                 Err(_) => reply.text = Some(String::from_utf8_lossy(&response.bytes).into_owned()),
             },
         }
-        return Ok(reply);
+        return Ok(ConnectionResponse {
+            reply,
+            cache_headers,
+        });
     }
     let (app_id, info) = authorize(inner, window_id, permission, method, path)?;
     let connection = info.name.clone();
@@ -179,7 +253,7 @@ pub(crate) fn request(
             let Some(file) = file.filter(|_| connected) else {
                 return Err(errors::CONN_REQUEST_RELAY_DISCONNECTED(&connection).into());
             };
-            inner
+            let reply = inner
                 .registry
                 .connection_request(&file.server_url, &file.token, &connection, &req)
                 .map_err(|err| {
@@ -223,7 +297,11 @@ pub(crate) fn request(
                             RequestError::Core(error)
                         }
                     }
-                })
+                })?;
+            Ok(ConnectionResponse {
+                reply,
+                cache_headers: CacheHeaders::default(),
+            })
         }
         ConnectionKind::Oauth => {
             let token = match inner.login_store.token(&connection, info.scopes.as_deref()) {
@@ -231,21 +309,21 @@ pub(crate) fn request(
                 Ok(None) => return Err(RequestError::Login(permission.into())),
                 Err(error) => return Err(RequestError::Core(error)),
             };
-            let reply = oauth_request(&info, &token, &req)?;
-            if reply.status != 401 {
-                return Ok(reply);
+            let response = oauth_request_with_cache(&info, &token, &req, if_none_match)?;
+            if response.reply.status != 401 {
+                return Ok(response);
             }
             let refreshed = match inner.login_store.refresh(&connection, &token) {
                 Ok(Some(token)) => token,
                 Ok(None) => return Err(RequestError::Login(permission.into())),
                 Err(error) => return Err(RequestError::Core(error)),
             };
-            let reply = oauth_request(&info, &refreshed, &req)?;
-            if reply.status == 401 {
+            let response = oauth_request_with_cache(&info, &refreshed, &req, if_none_match)?;
+            if response.reply.status == 401 {
                 inner.login_store.invalidate(&connection, &refreshed);
                 return Err(RequestError::Login(permission.into()));
             }
-            Ok(reply)
+            Ok(response)
         }
     }
 }
@@ -382,11 +460,21 @@ pub(crate) fn authorize_access(
     Ok((app_id, info))
 }
 
+#[allow(dead_code)]
 fn oauth_request(
     info: &ConnectionInfo,
     token: &str,
     request: &ConnectionRequest,
 ) -> Result<ConnectionReply, RequestError> {
+    oauth_request_with_cache(info, token, request, None).map(|response| response.reply)
+}
+
+fn oauth_request_with_cache(
+    info: &ConnectionInfo,
+    token: &str,
+    request: &ConnectionRequest,
+    if_none_match: Option<&str>,
+) -> Result<ConnectionResponse, RequestError> {
     let client = crate::http_client::shared().map_err(|detail| {
         let mut error = errors::CONN_REQUEST_OAUTH_CLIENT_FAILED(&info.name);
         error.details.push(detail.message);
@@ -406,6 +494,9 @@ fn oauth_request(
     if let Some(body) = &request.body {
         builder = builder.json(body);
     }
+    if let Some(etag) = if_none_match {
+        builder = builder.header(reqwest::header::IF_NONE_MATCH, etag);
+    }
     let mut response = builder.send().map_err(|detail| {
         let host = detail
             .url()
@@ -423,6 +514,15 @@ fn oauth_request(
         .unwrap_or("알 수 없는 서버")
         .to_owned();
     let rate_limit = kaleidoscope_data::rate_limit::rate_limit(status, response.headers());
+    let cache_headers = CacheHeaders {
+        cache_control: header_joined(response.headers(), reqwest::header::CACHE_CONTROL),
+        etag: response
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty()),
+    };
     let mime = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -472,7 +572,10 @@ fn oauth_request(
             Err(_) => reply.text = Some(String::from_utf8_lossy(&bytes).into_owned()),
         },
     }
-    Ok(reply)
+    Ok(ConnectionResponse {
+        reply,
+        cache_headers,
+    })
 }
 
 pub(crate) fn response_error(reply: &ConnectionReply, target: &str) -> CoreError {

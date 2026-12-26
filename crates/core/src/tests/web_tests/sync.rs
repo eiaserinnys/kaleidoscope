@@ -9,6 +9,7 @@ fn web_navigation_syncs_and_server_follow_redirect_does_not_echo() {
     let core = Core::open_with_client(
         CoreConfig {
             media_origin: None,
+            cache_dir: None,
             embedded_server: None,
             data_dir: data.path().into(),
             seed_definitions: vec![test_definition(include_str!(
