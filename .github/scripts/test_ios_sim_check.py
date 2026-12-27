@@ -267,6 +267,28 @@ class RecoveryTests(unittest.TestCase):
                          ios_sim_check.TIMEOUT_FILE)
 
 
+class ChooseRuntimeTests(unittest.TestCase):
+    def runtimes(self, **suffixes):
+        return {ios_sim_check.IOS27 + suffix.lstrip("v"): [{"name": name} for name in names]
+                for suffix, names in suffixes.items()}
+
+    def test_prefers_newer_runtime_when_ipad_counts_tie(self):
+        six = ["iPad mini", "iPad (A16)", "iPad Air 11-inch", "iPad Air 13-inch",
+               "iPad Pro 11-inch", "iPad Pro 13-inch"]
+        by_runtime = self.runtimes(v0=six, v2=six)
+        self.assertEqual(ios_sim_check.choose_runtime(by_runtime), ios_sim_check.IOS27 + "2")
+
+    def test_compares_versions_as_numbers(self):
+        pair = ["iPad mini", "iPad Pro 13-inch"]
+        by_runtime = self.runtimes(v2=pair, v10=pair)
+        self.assertEqual(ios_sim_check.choose_runtime(by_runtime), ios_sim_check.IOS27 + "10")
+
+    def test_skips_newer_runtime_with_only_one_ipad_size(self):
+        by_runtime = self.runtimes(v1=["iPad mini", "iPad Pro 13-inch"],
+                                   v2=["iPad Pro 11-inch", "iPad Pro 11-inch (2)"])
+        self.assertEqual(ios_sim_check.choose_runtime(by_runtime), ios_sim_check.IOS27 + "1")
+
+
 class CaptureShutdownTests(unittest.TestCase):
     def setUp(self):
         self.raw = pathlib.Path(tempfile.mkdtemp(prefix="ios-sim-test-"))
@@ -305,6 +327,29 @@ class CaptureShutdownTests(unittest.TestCase):
         self.assertAlmostEqual(gap, 36.0)
         timeouts = dict(zip((tuple(args) for args in fake.commands()), fake.timeouts()))
         self.assertEqual(timeouts[("xcrun", "simctl", "shutdown", "UDID")], 60)
+        self.assertNotIn(["xcrun", "simctl", "shutdown", "all"], fake.commands())
+
+    def test_capture_shuts_down_all_devices_when_shutdown_times_out_or_fails(self):
+        for behavior in ({"timeout": True}, {"returncode": 1}):
+            fake = FakeSubprocess(lambda args, kwargs: behavior if args[-2:] == ["shutdown", "UDID"] else {})
+            patches = self.capture_patches() + [
+                mock.patch.object(ios_sim_check.subprocess, "Popen", fake),
+                mock.patch.object(ios_sim_check.os, "killpg"),
+                mock.patch.object(ios_sim_check, "boot_device", side_effect=RuntimeError("부팅 실패")),
+            ]
+            with self.subTest(behavior=behavior), contextlib.ExitStack() as stack:
+                for item in patches:
+                    stack.enter_context(item)
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+                with self.assertRaises(RuntimeError):
+                    ios_sim_check.capture(self.device, "ipad-small.png")
+                timeouts = dict(zip((tuple(args) for args in fake.commands()), fake.timeouts()))
+                self.assertEqual(timeouts[("xcrun", "simctl", "shutdown", "all")], 30)
+
+    def test_install_and_launch_limits(self):
+        self.assertEqual(ios_sim_check.TIMEOUT_INSTALL, 300)
+        self.assertEqual(ios_sim_check.TIMEOUT_LAUNCH, 180)
 
     def test_capture_shuts_down_device_on_exception(self):
         fake = FakeSubprocess()

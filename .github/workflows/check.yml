@@ -261,7 +261,7 @@ jobs:
       - name: iPad 시뮬레이터용 앱 빌드
         run: pnpm --dir app tauri ios build --target aarch64-sim --debug --no-sign --ci
       - name: iPad 시뮬레이터 두 대에서 실행하고 화면 찍기
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: |
           set -euo pipefail
           app=$(ls -d app/src-tauri/gen/apple/build/arm64-sim/*.app | head -n 1)
@@ -272,6 +272,7 @@ jobs:
           ls -l ios-sim
       - name: 시뮬레이터 화면 올리기
         if: always()
+        timeout-minutes: 10
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kaleidoscope-ios-simulator

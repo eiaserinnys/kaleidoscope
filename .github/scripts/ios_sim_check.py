@@ -17,10 +17,11 @@ IOS27 = "com.apple.CoreSimulator.SimRuntime.iOS-27-"
 TIMEOUT_SIMCTL_LIST = 60
 TIMEOUT_BOOT = 60
 TIMEOUT_BOOTSTATUS = 240
-TIMEOUT_INSTALL = 180
-TIMEOUT_LAUNCH = 90
+TIMEOUT_INSTALL = 300
+TIMEOUT_LAUNCH = 180
 TIMEOUT_TERMINATE = 30
 TIMEOUT_SHUTDOWN = 60
+TIMEOUT_SHUTDOWN_ALL = 30
 TIMEOUT_ERASE = 60
 TIMEOUT_LAUNCHCTL_LIST = 45
 TIMEOUT_LOG_SHOW = 60
@@ -110,6 +111,12 @@ def rank(name, identifier):
     if "air" in text:
         return 4
     return 3
+def runtime_version(runtime):
+    return tuple(int(part) if part.isdecimal() else 0 for part in runtime.removeprefix(IOS27).split("-"))
+def choose_runtime(by_runtime):
+    sized = [runtime for runtime, entries in by_runtime.items()
+             if len({rank(entry["name"], entry.get("deviceTypeIdentifier", "")) for entry in entries}) >= 2]
+    return max(sized or by_runtime, key=lambda item: (runtime_version(item), len(by_runtime[item]), item))
 def image_size(path):
     values = {}
     for line in run("sips", "-g", "pixelWidth", "-g", "pixelHeight", str(path), timeout=TIMEOUT_FILE).stdout.splitlines():
@@ -446,7 +453,9 @@ def capture(device, filename):
         print(f"{filename}: {name} {width}x{height} (장면 {scene_width}x{scene_height} at {left},{top})", flush=True)
         return gap_pt
     finally:
-        run("xcrun", "simctl", "shutdown", udid, check=False, timeout=TIMEOUT_SHUTDOWN)
+        shutdown_result = run("xcrun", "simctl", "shutdown", udid, check=False, timeout=TIMEOUT_SHUTDOWN)
+        if timed_out(shutdown_result) or shutdown_result.returncode != 0:
+            run("xcrun", "simctl", "shutdown", "all", check=False, timeout=TIMEOUT_SHUTDOWN_ALL)
 def main():
     global APP
     if len(sys.argv) < 2:
@@ -467,8 +476,7 @@ def main():
         print(run("xcrun", "simctl", "list", "devicetypes", check=False, timeout=TIMEOUT_DIAGNOSTIC).stdout, file=sys.stderr, flush=True)
         print(run("xcrun", "simctl", "list", "devices", "available", check=False, timeout=TIMEOUT_DIAGNOSTIC).stdout, file=sys.stderr, flush=True)
         sys.exit("iOS 27 iPad 시뮬레이터를 찾지 못했습니다")
-    # 기기 두 대를 한 런타임에서 고른다. 런타임마다 OS 판이 달라 여백 비교가 흔들리지 않게 한다.
-    runtime = sorted(by_runtime, key=lambda item: (-len(by_runtime[item]), item))[0]
+    runtime = choose_runtime(by_runtime)
     devices = [(rank(entry["name"], entry.get("deviceTypeIdentifier", "")), entry["name"], entry["udid"], runtime)
                for entry in by_runtime[runtime]]
     print("iOS 27 iPad 후보:", ", ".join(f"{item[1]} ({item[3]})" for item in devices), flush=True)
