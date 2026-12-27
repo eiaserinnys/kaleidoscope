@@ -1,4 +1,5 @@
 """iOS 27 iPad 시뮬레이터 두 대에서 앱을 띄워 화면을 찍고 판정한다."""
+import contextlib
 import json
 import os
 import pathlib
@@ -56,10 +57,13 @@ def run(*args, check=True, timeout=120):
         try:
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            with contextlib.suppress(ProcessLookupError):
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except PermissionError:
+                    print(f"[{stamp()}] 경고: {cmd} 프로세스 그룹 종료가 거부돼 프로세스만 끝냅니다", file=sys.stderr, flush=True)
+                    with contextlib.suppress(PermissionError):
+                        proc.kill()
             try:
                 proc.wait(timeout=KILL_WAIT)
             except subprocess.TimeoutExpired:

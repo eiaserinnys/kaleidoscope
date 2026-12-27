@@ -19,6 +19,12 @@ class FakeProcess:
         self.pid = 4321
         self.returncode = None
         self.wait_calls = []
+        self.kill_calls = 0
+
+    def kill(self):
+        self.kill_calls += 1
+        if "kill_error" in self.behavior:
+            raise self.behavior["kill_error"]
 
     def wait(self, timeout=None):
         self.wait_calls.append(timeout)
@@ -116,6 +122,20 @@ class RunTests(unittest.TestCase):
         self.assertIn("끝나지 않았습니다", stderr.getvalue())
         self.assertIn("덜 끝난 출력", caught.exception.stdout)
 
+    def test_timeout_falls_back_to_process_kill_when_group_kill_is_denied(self):
+        for extra in ({}, {"kill_error": PermissionError(1, "거부")}):
+            fake = FakeSubprocess(lambda args, kwargs: {"timeout": True, **extra})
+            stderr = io.StringIO()
+            with self.subTest(extra=extra), \
+                    mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                    mock.patch.object(ios_sim_check.os, "killpg", side_effect=PermissionError(1, "거부")), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+                result = ios_sim_check.run("xcrun", "simctl", "launch", check=False, timeout=5)
+                self.assertEqual(result.returncode, 124)
+                self.assertEqual(fake.processes[0].kill_calls, 1)
+                self.assertEqual(fake.processes[0].wait_calls, [5, ios_sim_check.KILL_WAIT])
+                self.assertIn("타임아웃", stderr.getvalue())
+
     def test_nonzero_exit_raises_when_checking(self):
         def handler(args, kwargs):
             return {"returncode": 3, "stdout": b"out", "stderr": b"err"}
@@ -209,6 +229,26 @@ class RecoveryTests(unittest.TestCase):
             ios_sim_check.launch_app("UDID", "작은 iPad")
         self.assertEqual(len(launch_calls), 2)
         self.assertIn(["xcrun", "simctl", "terminate", "UDID", ios_sim_check.BUNDLE_ID], fake.commands())
+
+    def test_launch_app_retries_when_group_kill_is_denied(self):
+        launch_calls = []
+
+        def handler(args, kwargs):
+            if "launch" in args:
+                launch_calls.append(args)
+                if len(launch_calls) == 1:
+                    return {"timeout": True}
+            return {}
+
+        fake = FakeSubprocess(handler)
+        with mock.patch.object(ios_sim_check.subprocess, "Popen", fake), \
+                mock.patch.object(ios_sim_check.os, "killpg", side_effect=PermissionError(1, "거부")), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            ios_sim_check.launch_app("UDID", "작은 iPad")
+        commands = fake.commands()
+        terminate = commands.index(["xcrun", "simctl", "terminate", "UDID", ios_sim_check.BUNDLE_ID])
+        self.assertEqual(len(launch_calls), 2)
+        self.assertEqual(commands[terminate + 1], ["xcrun", "simctl", "launch", "UDID", ios_sim_check.BUNDLE_ID])
 
     def test_launch_app_exits_after_two_timeouts(self):
         def handler(args, kwargs):
